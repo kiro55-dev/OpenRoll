@@ -296,7 +296,8 @@ su pantalla relee. Las peticiones de un jugador se ejecutan **en orden**, una a 
   hizo (`vista_para` filtra por `Tiradas.jugador`). Ver docs/macros.md.
   También en el 18: `VistaJugador.huella_conjunto` (`Cambios.huella_conjunto`), el SHA-256 de las definiciones del conjunto en uso
   (`conjuntos::huella`, calculado sobre todo, no sobre lo que ve el jugador). Lo lleva la plantilla de ficha que exporta un jugador
-  para que al importar se sepa si es del mismo conjunto.
+  para que al importar se sepa si es del mismo conjunto. Al exportar, el jugador pide además el conjunto entero con la acción
+  `obtener_conjunto_activo` (solo lee, sin macros, 6 por minuto) para que su plantilla lleve lo mismo que la del host.
 - **Modo batalla (protocolo 16).** `Mapa.batalla` (grupos con sus miembros, turno y vuelta) viaja con el mapa, así que llega a los
   jugadores en `VistaJugador.mapas` y `Cambios.mapas` sin mensajes nuevos; nunca lleva instancias ocultas (el saneado las quita en
   cuanto se ocultan). Un jugador pasa el turno con la acción `pasar_turno` (`PasarTurno { idMapa, idGrupo }`, lista blanca): solo si

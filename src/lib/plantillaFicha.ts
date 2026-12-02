@@ -116,8 +116,8 @@ export interface DatosPlantilla {
   /**
    * El conjunto de parámetros COMPLETO con el que se hizo (nombre, descripción, parámetros, variables y sus grupos, listas de rangos,
    * escala de resultados y .txt por defecto: un `ConjuntoParametros` de Rust), aparte de los datos de la ficha. Es lo que se importa
-   * desde la plantilla (en Rust, `conjuntos::de_plantilla`): da igual que la plantilla tenga un personaje. `null` si la exportó un
-   * jugador (no conoce el conjunto entero) o es de antes de este apartado.
+   * desde la plantilla (en Rust, `conjuntos::de_plantilla`): da igual que la plantilla tenga un personaje. Lo lleva igual la del host
+   * y la de un jugador (este se lo pide al host al exportar). `null` solo si es de antes de este apartado.
    */
   definicion_conjunto: Record<string, unknown> | null;
   ficha: FichaPlantilla | null;
@@ -457,14 +457,13 @@ function emparejar<T extends { id: number }>(defs: T[], nombre: (d: T) => string
 /**
  * Los datos de la plantilla sobre una COPIA de `entidad` (ya normalizada: un parámetro y una variable por definición). Cambia nombre,
  * tipo, cuerpo, visión, los parámetros que se escriben a mano (no los calculados) con su «Hacer público» (solo en los de visibilidad variable) y las variables (valor de
- * las bases; rango, opcionales y parámetros marcados de las derivadas, solo los que lo sigan siendo) y, si es única (solo lo cambia el
- * host: `ctx.puedeUnico`), si lo es y el valor actual de sus parámetros con máximo. No toca zona, propietarios, adjuntos, pasos ni la
+ * las bases; rango, opcionales y parámetros marcados de las derivadas, solo los que lo sigan siendo) y, si es única, si lo es y el valor actual de sus parámetros con máximo. No toca zona, propietarios, adjuntos, pasos ni la
  * foto (la pone el editor). `avisos`: lo que no se pudo pasar.
  */
 export function aplicarAFicha(
   entidad: Entidad,
   plantilla: PlantillaLeida,
-  ctx: { definiciones: DefinicionParametro[]; variables: DefinicionVariable[]; conjunto: string; huella?: string | null; puedeUnico?: boolean }
+  ctx: { definiciones: DefinicionParametro[]; variables: DefinicionVariable[]; conjunto: string; huella?: string | null }
 ): { entidad: Entidad; avisos: string[] } {
   const e: Entidad = structuredClone(entidad);
   const avisos: string[] = [];
@@ -485,8 +484,8 @@ export function aplicarAFicha(
   e.tipo = f.tipo;
   e.cuerpo = f.cuerpo[0] === 1 && f.cuerpo[1] === 1 ? "Pequenio" : { Grande: [f.cuerpo[0], f.cuerpo[1]] };
   e.vision = f.vision;
-  // Si es única lo decide el host (un jugador no lo cambia): una plantilla de antes no lo dice y se deja como está
-  if (ctx.puedeUnico !== false && typeof f.unico === "boolean") e.es_unico = f.unico;
+  // Si es única (lo decide quien controla la ficha, host o dueño): una plantilla de antes no lo dice y se deja como está
+  if (typeof f.unico === "boolean") e.es_unico = f.unico;
   const actuales: ValorActual[] = [];
 
   const sinPareja: string[] = [];

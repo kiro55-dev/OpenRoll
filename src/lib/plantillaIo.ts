@@ -7,7 +7,7 @@ import { save } from "@tauri-apps/plugin-dialog";
 import { invoke } from "$lib/backend";
 import { esJugador } from "$lib/modo";
 import { importarImagen, urlDeImagen } from "$lib/imagenes";
-import { partida, type Entidad } from "$lib/partida.svelte";
+import { partida, type DefinicionParametro, type DefinicionVariable, type Entidad, type GrupoVariables } from "$lib/partida.svelte";
 import { encuadreCentrado } from "$lib/recorteFoto";
 import { MIME_FOTO, datosDePlantilla, generarPlantilla, leerPlantilla, type ArchivoPlantilla, type FotoPlantilla, type PlantillaLeida } from "$lib/plantillaFicha";
 import { macros } from "$lib/macros.svelte";
@@ -63,19 +63,34 @@ const nombreDeArchivo = (nombre: string) => nombre.replace(/[\\/:*?"<>|]+/g, "_"
  * editor, sin guardar incluido) y su foto. `idFicha`: la ficha de la que sale (null si es nueva sin guardar). `true` si se guardó.
  */
 export async function exportarPlantilla(entidad: Entidad | null, idFicha: number | null = null, archivos: ArchivoPlantilla[] = []): Promise<boolean> {
+  // El conjunto entero va dentro (para importarlo desde la plantilla), igual para el host y para un jugador (este se lo pide al host).
+  // Sus macros generales, solo en la plantilla de los parámetros (en blanco): la de una ficha las lleva aparte, en `macros`, junto a las suyas
+  const conjunto = await invoke<
+    Record<string, unknown> & {
+      nombre: string;
+      parametros: DefinicionParametro[];
+      grupos_variables: GrupoVariables[];
+      variables: DefinicionVariable[];
+      macros?: { nombre: string; codigo: string }[];
+    }
+  >("obtener_conjunto_activo", { conMacros: !entidad });
+  // A un jugador el host siempre le manda las generales con su código: sirve para las de la ficha y se quita del conjunto si no es en blanco
+  const codigoGenerales = esJugador ? (conjunto.macros ?? []) : [];
+  if (entidad && esJugador) conjunto.macros = [];
   const datos = datosDePlantilla({
-    definiciones: partida.definiciones,
-    grupos: partida.gruposVariables,
-    variables: partida.definicionesVariables,
-    conjunto: conjuntoActual(),
+    // Todo sale del conjunto entero que da el host, igual para él y para un jugador (cuya vista solo trae los parámetros que ve)
+    definiciones: conjunto.parametros,
+    grupos: conjunto.grupos_variables,
+    variables: conjunto.variables,
+    conjunto: conjunto.nombre,
     huella: await huellaConjuntoActual(),
     entidad,
     idFicha,
     foto: entidad ? await fotoDe(entidad) : null,
-    // El conjunto entero va dentro (para importarlo desde la plantilla); un jugador no lo conoce. Sus macros, solo en la plantilla de los
-    // parámetros (en blanco): la de una ficha lleva únicamente las de esa ficha
-    definicionConjunto: esJugador ? null : await invoke<Record<string, unknown>>("obtener_conjunto_activo", { conMacros: !entidad }),
-    macros: entidad && idFicha !== null ? await macros.deFicha(idFicha) : [],
+    definicionConjunto: conjunto,
+    // Las de la ficha: las suyas y TODAS las generales del conjunto (con `asociada` las que tiene puestas). Una ficha nueva sin guardar
+    // aún no tiene ninguna puesta, pero lleva las generales igual
+    macros: entidad ? await macros.deFicha(idFicha, codigoGenerales) : [],
     // En blanco, la plantilla trae los .txt con los que nace toda ficha del conjunto; de una ficha, los suyos
     archivos: entidad ? archivos : partida.archivosTextoDefecto.map((a) => ({ original: null, nombre: `${a.nombre}.txt`, contenido: a.contenido }))
   });

@@ -512,8 +512,7 @@ export class EditorFicha {
       definiciones: this.definiciones,
       variables: this.variables,
       conjunto: conjuntoActual(),
-      huella,
-      puedeUnico: !esJugador // si una ficha es única lo decide el host: un jugador no lo cambia con una plantilla
+      huella
     });
     const e = this.entidad;
     e.nombre = entidad.nombre;

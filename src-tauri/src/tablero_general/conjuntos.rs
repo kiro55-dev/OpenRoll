@@ -51,7 +51,7 @@ pub struct Integrado {
 /// lo mismo: parámetros, grupos y variables (con sus fórmulas y rangos), listas de rangos y escala de resultados. NO entran el nombre ni
 /// la descripción del conjunto, ni los .txt ni las macros. Dos conjuntos con la misma huella son intercambiables para una ficha: la
 /// plantilla la lleva y al importar se compara (renombrar un conjunto no la cambia; tocar un parámetro, sí). Se calcula siempre en Rust
-/// sobre lo completo (un jugador no ve todos los parámetros) y le llega ya hecha.
+/// sobre lo completo: la vista de un jugador no lleva la escala ni las listas de rangos, y con una ficha nueva sin guardar tampoco todos los parámetros. Le llega ya hecha.
 pub fn huella(est: &EstadoPartida) -> String {
     use sha2::{Digest, Sha256};
     let datos = serde_json::to_vec(&(
@@ -740,16 +740,21 @@ pub fn borrar_conjunto_en(id: u16, state: &AppState) -> Result<(), String> {
 /// plantilla de los parámetros (en blanco), no la de una ficha, que lleva solo las suyas.
 #[tauri::command]
 pub fn obtener_conjunto_activo(con_macros: Option<bool>, state: State<'_, AppState>) -> ConjuntoParametros {
+    conjunto_activo_en(&state, con_macros.unwrap_or(false))
+}
+
+/// Lo de `obtener_conjunto_activo`, sin Tauri: también lo pide un jugador (sin macros) para exportar una plantilla igual a la del host.
+pub fn conjunto_activo_en(state: &AppState, con_macros: bool) -> ConjuntoParametros {
     let est = state.lock();
     let mut c = est.contenido_de(est.conjunto_activo).unwrap_or_else(|| est.contenido_vivo());
-    c.macros = if con_macros.unwrap_or(false) { crate::tablero_general::macros::del_conjunto_activo(&est) } else { Vec::new() };
+    c.macros = if con_macros { crate::tablero_general::macros::del_conjunto_activo(&est) } else { Vec::new() };
     c
 }
 
 /// El conjunto que lleva una plantilla de ficha (el texto del .html): se busca el bloque de datos `<script id="datos-openroll">`, se
 /// comprueba que es una plantilla de OpenRoll y se valida el conjunto entero (`validar`). Es entrada NO fiable: no se ejecuta nada y lo
-/// demás de la plantilla (la ficha, su UUID, sus .txt) ni se mira. Una plantilla sin el bloque (de antes, o exportada por un jugador, que
-/// no conoce el conjunto entero) se rechaza con su motivo.
+/// demás de la plantilla (la ficha, su UUID, sus .txt) ni se mira. Una plantilla sin el bloque (de antes de este apartado) se rechaza con su
+/// motivo.
 pub fn de_plantilla(html: &str) -> Result<ConjuntoParametros, String> {
     const NO_ES: &str = "Ese archivo no es una plantilla de ficha de OpenRoll";
     let datos = bloque_de_datos(html).ok_or(NO_ES)?;
@@ -763,7 +768,7 @@ pub fn de_plantilla(html: &str) -> Result<ConjuntoParametros, String> {
         _ => return Err("La plantilla está dañada (versión)".into()),
     }
     let conjunto = json.get("definicion_conjunto").filter(|c| !c.is_null()).ok_or(
-        "Esta plantilla no lleva el conjunto de parámetros (es de una versión anterior, o la exportó un jugador): vuelve a exportarla desde OpenRoll",
+        "Esta plantilla no lleva el conjunto de parámetros (es de una versión anterior): vuelve a exportarla desde OpenRoll",
     )?;
     let conjunto: ConjuntoParametros =
         serde_json::from_value(conjunto.clone()).map_err(|e| format!("El conjunto de la plantilla está mal formado: {e}"))?;

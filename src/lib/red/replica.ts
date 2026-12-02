@@ -116,6 +116,7 @@ export const PETICIONES = new Set([
   "renombrar_archivo_adjunto",
   "descartar_archivos_borrador",
   "avisar_tablero",
+  "obtener_conjunto_activo",
   "validar_macro",
   "guardar_macro",
   "borrar_macro",

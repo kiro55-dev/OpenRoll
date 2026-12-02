@@ -1379,10 +1379,14 @@ mod tests {
         assert_eq!(sala.estado().lock().instancias_activas[0].base.nombre, "Ana la Roja");
 
         // Lo que solo es del host, no
-        let cambios: [fn(&mut Entidad); 3] = [|f| f.zona_id = 9, |f| f.es_unico = true, |f| f.propietarios = vec![]];
+        let cambios: [fn(&mut Entidad); 2] = [|f| f.zona_id = 9, |f| f.propietarios = vec![]];
         for (n, cambio) in cambios.iter().enumerate() {
             assert!(pedir(&mut ana, 2 + n as u32, editar(cambio)).await.1.is_err());
         }
+        // Si es única, lo decide su dueño
+        let (_, r) = pedir(&mut ana, 5, editar(&|f| f.es_unico = true)).await;
+        assert!(r.is_ok(), "{r:?}");
+        assert!(sala.estado().lock().banco_entidades.iter().find(|e| e.id == 10).unwrap().es_unico);
     }
 
     #[tokio::test]
@@ -1405,7 +1409,7 @@ mod tests {
         let (_, r) = pedir(&mut ana, 3, json!({ "cmd": "guardar_archivo_texto", "adjunto": adjunto, "contenido": "hola" })).await;
         assert!(r.is_ok(), "{r:?}");
 
-        // Guarda: lo que el jugador manda de más (otros dueños, única) lo corrige el host
+        // Guarda: lo que el jugador manda de más (otros dueños) lo corrige el host; si es única, es cosa suya
         let mut nueva = borrador.clone();
         nueva.nombre = "Mi guerrera".into();
         nueva.es_unico = true;
@@ -1414,7 +1418,7 @@ mod tests {
         let (_, r) = pedir(&mut ana, 4, json!({ "cmd": "crear_entidad", "entidad": serde_json::to_value(&nueva).unwrap() })).await;
         assert!(r.is_ok(), "{r:?}");
         let guardada = sala.estado().lock().banco_entidades.iter().find(|e| e.id == borrador.id).unwrap().clone();
-        assert_eq!((guardada.nombre.as_str(), guardada.es_unico, guardada.propietarios.clone()), ("Mi guerrera", false, vec![id]));
+        assert_eq!((guardada.nombre.as_str(), guardada.es_unico, guardada.propietarios.clone()), ("Mi guerrera", true, vec![id]));
         assert!(sala.red.borradores_de(id).is_empty());
 
         // Ya no es un borrador: no se puede crear otra vez, y como ficha suya sí la puede editar

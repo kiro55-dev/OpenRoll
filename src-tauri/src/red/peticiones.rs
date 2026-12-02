@@ -80,6 +80,9 @@ pub enum Peticion {
     },
     /// Sus comandos de dados anteriores (las flechas ↑ ↓ al reconectar).
     ObtenerHistorialPersonal,
+    /// El conjunto de parámetros en uso entero, con sus macros generales y su código, para la plantilla que exporta: la de un jugador
+    /// lleva lo mismo que la del host. Solo lee; con tope por minuto (`Red::permitir_pedir_conjunto`).
+    ObtenerConjuntoActivo,
     MoverInstancia { id_instancia: u16, destino: Option<Destino> },
     MoverInstancias { ids: Vec<u16>, id_mapa: u16, dx: i32, dy: i32 },
     RotarInstancia { id_instancia: u16 },
@@ -229,7 +232,7 @@ pub fn permitida_con(est: &EstadoPartida, jugador: IdJugador, p: &Peticion, subi
         return Ok(());
     }
     match p {
-        Peticion::TirarDado { .. } | Peticion::ObtenerHistorialPersonal => Ok(()), // cualquiera tira; `tirar_dado_de` rechaza el `clean`
+        Peticion::TirarDado { .. } | Peticion::ObtenerHistorialPersonal | Peticion::ObtenerConjuntoActivo => Ok(()), // cualquiera tira; `tirar_dado_de` rechaza el `clean`
         // Las macros: lo mismo que comprueban sus `_en` (que lo vuelven a mirar con el estado ya bloqueado)
         Peticion::ValidarMacro { codigo } => {
             if codigo.chars().count() > crate::tablero_general::macros::sintaxis::MAX_CARACTERES { Err("La macro es demasiado larga".into()) } else { Ok(()) }
@@ -472,6 +475,13 @@ pub fn ejecutar_en(state: &AppState, red: &Red, jugador: IdJugador, p: Peticion)
     if matches!(p, Peticion::ObtenerHistorialPersonal) {
         return json(state.almacen.leer_historial_de(jugador));
     }
+    if matches!(p, Peticion::ObtenerConjuntoActivo) {
+        if !red.permitir_pedir_conjunto(jugador) {
+            return Err("Demasiadas peticiones del conjunto: espera un momento".into());
+        }
+        // Con las macros generales (con su código): la plantilla de una ficha las lleva todas, también la de un jugador
+        return json(crate::tablero_general::conjuntos::conjunto_activo_en(state, true));
+    }
     if let Peticion::ValidarMacro { codigo } = &p {
         return json(crate::tablero_general::macros::comprobar(codigo)?);
     }
@@ -501,7 +511,7 @@ pub fn ejecutar_en(state: &AppState, red: &Red, jugador: IdJugador, p: Peticion)
     let resultado = match p {
         // Las variables, solo de una ficha suya (lo comprueba `tirar_dado_de`)
         Peticion::TirarDado { comando, id_instancia, publica } => json(tirar_dado_de(state, jugador, &comando, publica.unwrap_or(true), id_instancia)?),
-        Peticion::ObtenerHistorialPersonal | Peticion::ValidarMacro { .. } | Peticion::PrepararMacro { .. } => Err("Se contesta antes".to_string()),
+        Peticion::ObtenerHistorialPersonal | Peticion::ObtenerConjuntoActivo | Peticion::ValidarMacro { .. } | Peticion::PrepararMacro { .. } => Err("Se contesta antes".to_string()),
         Peticion::GuardarMacro { datos } => json(crate::tablero_general::macros::guardar_macro_en(state, jugador, datos)?),
         Peticion::BorrarMacro { id } => json(crate::tablero_general::macros::borrar_macro_en(state, jugador, id)?),
         Peticion::AsociarMacro { id_macro, id_entidad } => json(crate::tablero_general::macros::asociar_macro_en(state, jugador, id_macro, id_entidad)?),
@@ -564,9 +574,8 @@ pub fn ejecutar_en(state: &AppState, red: &Red, jugador: IdJugador, p: Peticion)
             json(borrador)
         }
         Peticion::CrearEntidad { mut entidad } => {
-            // Lo que decide el host, no el jugador: la ficha es suya, no es única y no trae miniatura propia
+            // Lo que decide el host, no el jugador: la ficha es suya (si es única, sí lo decide él)
             entidad.propietarios = vec![jugador];
-            entidad.es_unico = false;
             let creada = partida::crear_entidad_en(entidad, state)?;
             red.soltar_borrador(jugador, creada.id);
             json(creada)
@@ -633,6 +642,29 @@ mod tests {
             es_unico: false, vision: 0, plantilla_id: None, actuales: vec![],
             propietarios,
         }
+    }
+
+    #[test]
+    fn un_jugador_pide_el_conjunto_entero_sin_macros_y_con_tope_por_minuto() {
+        use crate::tablero_general::almacen::{pruebas::dir_temporal, Almacen};
+        use crate::tablero_general::estado::EstadoPartida;
+        use crate::tablero_general::partida::AppState;
+        let dir = dir_temporal("pide_conjunto");
+        let almacen = Almacen::abrir(&dir).unwrap();
+        let state = AppState::nuevo(EstadoPartida::para_partida_nueva(), almacen, dir.clone());
+        let red = Red::nueva(state.estado.clone(), state.almacen.clone(), dir);
+        let p: Peticion = serde_json::from_value(json!({ "cmd": "obtener_conjunto_activo", "conMacros": true })).unwrap();
+        let primero = ejecutar_en(&state, &red, 1, p.clone()).unwrap();
+        // Lo mismo que lleva la plantilla del host: D&D con su escala, sus .txt y sus macros generales con el código
+        assert_eq!(primero["nombre"], "D&D 5e");
+        assert!(primero["escala_resultado"].is_object());
+        let macros = primero["macros"].as_array().unwrap();
+        assert!(!macros.is_empty() && macros.iter().all(|m| !m["codigo"].as_str().unwrap().is_empty()));
+        for _ in 1..6 {
+            ejecutar_en(&state, &red, 1, p.clone()).unwrap();
+        }
+        assert!(ejecutar_en(&state, &red, 1, p.clone()).is_err(), "a la séptima en un minuto, no");
+        assert!(ejecutar_en(&state, &red, 2, p).is_ok(), "el tope es por jugador");
     }
 
     fn instancia(id: u16, base: Entidad, id_mapa: u16) -> Instancia {
@@ -836,7 +868,7 @@ mod tests {
     }
 
     #[test]
-    fn editar_su_ficha_deja_cambiar_casi_todo_pero_no_de_quien_es_ni_su_zona_ni_si_es_unica() {
+    fn editar_su_ficha_deja_cambiar_casi_todo_incluida_si_es_unica_pero_no_de_quien_es_ni_su_zona() {
         let e = estado();
         assert!(ok(&e, 1, ficha_editada(|f| f.nombre = "Nuevo".into())).is_ok());
         assert!(ok(&e, 1, ficha_editada(|f| f.parametros[1].valor = ValorParametro::Numero(14))).is_ok());
@@ -844,7 +876,7 @@ mod tests {
         assert!(ok(&e, 1, ficha_editada(|f| f.foto_url = None)).is_ok(), "quitar la foto");
 
         assert!(ok(&e, 1, ficha_editada(|f| f.zona_id = 4)).is_err());
-        assert!(ok(&e, 1, ficha_editada(|f| f.es_unico = true)).is_err());
+        assert!(ok(&e, 1, ficha_editada(|f| f.es_unico = true)).is_ok(), "si es única lo decide su dueño");
         assert!(ok(&e, 1, ficha_editada(|f| f.propietarios = vec![1, 2])).is_err(), "no se la puede dar a otro");
         assert!(ok(&e, 1, ficha_editada(|f| f.propietarios = vec![])).is_err());
 

@@ -191,12 +191,10 @@
           <option value="Jugador">Jugador</option>
           <option value="Objeto">Objeto</option>
         </select>
-        {#if !esJugador}
-          <label class="check">
-            <input type="checkbox" bind:checked={ficha.es_unico} />
-            <span title={ayuda("Si es único solo existirá una instancia en el mundo")}>Único</span>
-          </label>
-        {/if}
+        <label class="check">
+          <input type="checkbox" bind:checked={ficha.es_unico} />
+          <span title={ayuda("Si es único solo existirá una instancia en el mundo")}>Único</span>
+        </label>
       </div>
 
       <!-- La zona, si es única y de quién es una ficha lo decide el host: el jugador no lo cambia -->

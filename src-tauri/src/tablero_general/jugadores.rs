@@ -107,10 +107,9 @@ pub fn controla_instancia(est: &EstadoPartida, jugador: IdJugador, id_instancia:
 }
 
 /// Qué cambios de su ficha puede hacer: el host todos; un propietario todos salvo los que organizan la
-/// partida (de quién es, en qué zona está y si es única).
+/// partida (de quién es y en qué zona está). Si es única sí lo decide él: la ficha es suya.
 pub fn cambio_permitido(jugador: IdJugador, cambio: &CambioEntidad) -> bool {
-    jugador == ID_HOST
-        || !matches!(cambio, CambioEntidad::Propietarios(_) | CambioEntidad::Zona(_) | CambioEntidad::Unico(_))
+    jugador == ID_HOST || !matches!(cambio, CambioEntidad::Propietarios(_) | CambioEntidad::Zona(_))
 }
 
 /// Un jugador solo puede adjuntar archivos de texto (ver `ADJUNTOS_DE_JUGADOR`).
@@ -240,10 +239,11 @@ mod tests {
     }
 
     #[test]
-    fn un_propietario_no_cambia_de_quien_es_ni_donde_esta_su_ficha() {
+    fn un_propietario_no_cambia_de_quien_es_ni_donde_esta_su_ficha_pero_si_si_es_unica() {
         assert!(cambio_permitido(1, &CambioEntidad::Nombre("X".into())));
         assert!(cambio_permitido(1, &CambioEntidad::Adjuntos(vec![])));
-        for c in [CambioEntidad::Propietarios(vec![1, 2]), CambioEntidad::Zona(3), CambioEntidad::Unico(true)] {
+        assert!(cambio_permitido(1, &CambioEntidad::Unico(true)));
+        for c in [CambioEntidad::Propietarios(vec![1, 2]), CambioEntidad::Zona(3)] {
             assert!(!cambio_permitido(1, &c), "{c:?}");
             assert!(cambio_permitido(ID_HOST, &c));
         }

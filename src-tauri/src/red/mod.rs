@@ -286,6 +286,8 @@ pub struct Red {
     peers_a_medias: std::sync::atomic::AtomicUsize,
     /// Ofertas de conexión directa atendidas por minuto, vengan por donde vengan (el WebSocket o los relés).
     tope_ofertas: Mutex<senal::Tope>,
+    /// Cuántas veces por minuto puede pedir cada jugador el conjunto de parámetros entero (para exportar una plantilla): pesa.
+    topes_conjunto: Mutex<HashMap<IdJugador, senal::Tope>>,
     /// Si un jugador vuelve a conectar antes de tanto (ms) de habérsele cerrado la conexión, es una reconexión y no
     /// una entrada nueva. Lo mismo que el navegador insiste en reconectar (un minuto).
     ventana_reconexion_ms: AtomicU64,
@@ -309,6 +311,8 @@ type Ejecutor = Arc<dyn Fn(IdJugador, Peticion) -> Result<serde_json::Value, Str
 
 /// Imágenes que puede subir un jugador en una sala.
 const MAX_SUBIDAS_POR_JUGADOR: usize = 20;
+/// Cuántas veces por minuto puede un jugador pedir el conjunto de parámetros entero (lo lleva la plantilla que exporta).
+const PEDIDAS_CONJUNTO_POR_MINUTO: usize = 6;
 
 /// La `Red` de la aplicación, para el enganche de `partida::registrar` (que no tiene el `AppState` a mano).
 /// En los tests no se instala: `tras_cambio` no hace nada.
@@ -356,6 +360,7 @@ impl Red {
             sin_identificar: std::sync::atomic::AtomicUsize::new(0),
             peers_a_medias: std::sync::atomic::AtomicUsize::new(0),
             tope_ofertas: Mutex::new(senal::Tope::nuevo(senal::OFERTAS_POR_MINUTO)),
+            topes_conjunto: Mutex::new(HashMap::new()),
             ventana_reconexion_ms: AtomicU64::new(VENTANA_RECONEXION_MS),
         }
     }
@@ -369,6 +374,11 @@ impl Red {
 
     pub fn poner_limpiador(&self, f: impl Fn(Vec<u16>) + Send + Sync + 'static) {
         *bloquear(&self.limpiador) = Some(Arc::new(f));
+    }
+
+    /// ¿Puede `jugador` pedir ahora el conjunto de parámetros entero? Como mucho `PEDIDAS_CONJUNTO_POR_MINUTO` veces por minuto.
+    pub(crate) fn permitir_pedir_conjunto(&self, jugador: IdJugador) -> bool {
+        bloquear(&self.topes_conjunto).entry(jugador).or_insert_with(|| senal::Tope::nuevo(PEDIDAS_CONJUNTO_POR_MINUTO)).permitir()
     }
 
     /// Los borradores abiertos de `jugador`.

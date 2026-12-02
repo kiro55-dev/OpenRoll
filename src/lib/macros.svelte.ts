@@ -189,15 +189,20 @@ class Macros {
    * Lo que viaja en la plantilla de un personaje: SUS macros (las que son de él, con su código) y TODAS las generales del conjunto, con
    * el código si lo conozco (un jugador no lo conoce y las lleva solo con el nombre) y si el personaje la tiene puesta (`asociada`).
    */
-  async deFicha(idEntidad: number): Promise<{ nombre: string; codigo: string; general: boolean; asociada: boolean }[]> {
+  async deFicha(
+    idEntidad: number | null,
+    codigoGenerales: readonly { nombre: string; codigo: string }[] = []
+  ): Promise<{ nombre: string; codigo: string; general: boolean; asociada: boolean }[]> {
     await this.recargar();
     const puestas = new Set(this.asociaciones.filter((a) => "Ficha" in a.destino && a.destino.Ficha === idEntidad).map((a) => a.id_macro));
+    // Un jugador recibe las generales sin código: el de la plantilla se lo da el host con el conjunto (`codigoGenerales`)
+    const codigoDe = (m: Macro) => m.codigo || codigoGenerales.find((g) => g.nombre === m.nombre)?.codigo || "";
     const propias = this.lista
       .filter((m) => m.propietaria === idEntidad && m.codigo !== "")
       .map((m) => ({ nombre: m.nombre, codigo: m.codigo, general: false, asociada: true }));
     const generales = this.lista
       .filter((m) => esGeneral(m))
-      .map((m) => ({ nombre: m.nombre, codigo: m.codigo, general: true, asociada: puestas.has(m.id) }));
+      .map((m) => ({ nombre: m.nombre, codigo: codigoDe(m), general: true, asociada: puestas.has(m.id) }));
     return [...propias, ...generales];
   }
 

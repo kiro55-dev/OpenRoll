@@ -323,10 +323,7 @@ describe("ficha única y valor actual", () => {
     expect([deVuelta.es_unico, deVuelta.actuales]).toEqual([false, []]);
   });
 
-  it("un jugador no puede hacer única una ficha con una plantilla, y una plantilla de antes no lo cambia", () => {
-    const leida = leerPlantilla(exportar(unica()));
-    const deJugador = aplicarAFicha(ficha(), leida, { ...ctx, puedeUnico: false }).entidad;
-    expect([deJugador.es_unico, deJugador.actuales]).toEqual([false, []]);
+  it("una plantilla de antes de «única» no lo cambia", () => {
     const vieja = leerPlantilla(exportar(unica()));
     delete vieja.ficha!.unico;
     expect(aplicarAFicha(unica(), vieja, ctx).entidad.es_unico).toBe(true);
