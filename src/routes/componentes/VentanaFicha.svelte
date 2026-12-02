@@ -174,8 +174,14 @@
 {#snippet datos()}
   <div class="fila-superior">
     <div class="columna-foto">
-      <CajaFoto foto={ficha.foto_url} bind:encuadre={ficha.foto_encuadre} onCambio={() => editor.encuadreCambiado()} onElegir={(origen) => editor.ponerFoto(origen)} />
-      {#if ficha.foto_url}<p class="ayuda-foto">Arrastrar para mover · rueda para acercar</p>{/if}
+      <CajaFoto foto={ficha.foto_url} bind:encuadre={ficha.foto_encuadre} proporcion={editor.proporcionFoto} onCambio={() => editor.encuadreCambiado()} onElegir={(origen) => editor.ponerFoto(origen)} />
+      {#if ficha.foto_url}
+        <label class="check">
+          <input type="checkbox" checked={!!ficha.foto_encuadre.aplastar} onchange={(e) => editor.aplastarFoto(e.currentTarget.checked)} />
+          <span title={ayuda("La foto entera se adapta al tamaño de la ficha, deformada (como estirarla en Paint). Al desmarcarlo vuelve a como estaba")}>Aplastar imagen</span>
+        </label>
+        {#if !ficha.foto_encuadre.aplastar}<p class="ayuda-foto">Arrastrar para mover · rueda para acercar</p>{/if}
+      {/if}
     </div>
 
     <!-- Una fila por dato y todos los cuadros empiezan en la misma línea vertical: etiqueta · cuadro (con «Hacer público» pegado a él) -->

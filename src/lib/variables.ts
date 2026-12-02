@@ -21,6 +21,19 @@ export const VARIABLE_NUEVA = { neutro: 10, escala: 2 } as const;
 /** Tope del valor de una variable y de su neutro (`LIMITE_VALOR_VARIABLE` en Rust). */
 export const LIMITE_VALOR_VARIABLE = 9999;
 export const MAX_ESCALA_VARIABLE = 100;
+/** La escala más pequeña (cada punto suma 100) y que tiene como mucho 2 decimales (`MIN_ESCALA_VARIABLE` en Rust). */
+export const MIN_ESCALA_VARIABLE = 0.01;
+
+/**
+ * Lo que se escribe en el campo «Escala»: un número positivo con coma o con punto decimal y hasta 2 decimales, entre 0.01 y 100. Devuelve el
+ * número (el que se guarda y se enseña, siempre con punto) o `null` si no vale.
+ */
+export function leerEscala(texto: string): number | null {
+  const t = texto.trim().replace(",", ".");
+  if (!/^(\d+(\.\d{1,2})?|\.\d{1,2})$/.test(t)) return null;
+  const n = Number(t);
+  return n >= MIN_ESCALA_VARIABLE && n <= MAX_ESCALA_VARIABLE ? n : null;
+}
 export const MAX_NOMBRE_VARIABLE = 30;
 export const MAX_ABREVIATURA_VARIABLE = 10;
 export const MAX_NOMBRE_GRUPO = 30;
@@ -46,9 +59,12 @@ export function bonoElegido(def: Pick<DefinicionVariable, "opciones">, valor: Va
   return (opciones[valor?.eleccion ?? 0] ?? opciones[0])?.bonus ?? 0;
 }
 
-/** `floor((valor − neutro) / escala)`: con neutro 10 y escala 2, 12 → +1, 9 → −1. */
+/**
+ * `floor((valor − neutro) / escala)`: con neutro 10 y escala 2, 12 → +1, 9 → −1; con escala 0.5, cada punto suma 2. Igual que
+ * `variables::modificador` en Rust: con centésimas enteras, así `7 / 0.1` da 70 y no 69 por la coma flotante.
+ */
 export function modificadorVariable(def: Pick<DefinicionVariable, "neutro" | "escala">, valor: number): number {
-  return Math.floor((valor - def.neutro) / Math.max(1, def.escala));
+  return Math.floor(((valor - def.neutro) * 100) / Math.max(1, Math.round(def.escala * 100)));
 }
 
 /** «+1», «-1» o «0», como sale en la tabla de la ficha. */

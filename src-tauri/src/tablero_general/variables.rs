@@ -18,7 +18,14 @@ use crate::tablero_general::modelos::{
 pub const MAX_VARIABLES: usize = 80;
 pub const MAX_NOMBRE_VARIABLE: usize = 30;
 pub const MAX_ABREVIATURA_VARIABLE: usize = 10;
-pub const MAX_ESCALA_VARIABLE: i16 = 100;
+pub const MAX_ESCALA_VARIABLE: f64 = 100.0;
+/// La escala más pequeña (cada punto suma 100): tiene hasta 2 decimales.
+pub const MIN_ESCALA_VARIABLE: f64 = 0.01;
+
+/// La escala en centésimas enteras (`0.5` → 50): con ellas el cálculo es exacto (sin errores de coma flotante como `0.7 / 0.1`).
+pub fn escala_en_centesimas(escala: f64) -> i32 {
+    ((escala * 100.0).round() as i32).max(1)
+}
 /// Tope del valor de una variable en una ficha y de su valor neutro (en positivo y en negativo).
 pub const LIMITE_VALOR_VARIABLE: i16 = 9999;
 /// Palabras del chat que no pueden ser variables: limpiar el chat, el dado, la ventaja/desventaja, «vs» (tirada bajo objetivo) y las
@@ -37,9 +44,9 @@ pub const MAX_NOMBRE_GRUPO: usize = 30;
 pub const MAX_BASES_DERIVADA: usize = 10;
 
 /// El resultado de una variable BASE con ese valor: cuántas veces cabe la escala en lo que se aparta del neutro,
-/// redondeado hacia abajo (como en D&D: 12 → +1, 9 → −1 con neutro 10 y escala 2).
+/// redondeado hacia abajo (como en D&D: 12 → +1, 9 → −1 con neutro 10 y escala 2; con escala 0.5, cada punto suma 2).
 pub fn modificador(def: &DefinicionVariable, valor: i16) -> i32 {
-    (i32::from(valor) - i32::from(def.neutro)).div_euclid(i32::from(def.escala.max(1)))
+    ((i32::from(valor) - i32::from(def.neutro)) * 100).div_euclid(escala_en_centesimas(def.escala))
 }
 
 /// ¿Es una derivada? (las que tienen bases o parámetros fijos; una derivada siempre tiene al menos una fuente de esas, y una
@@ -295,8 +302,8 @@ pub fn validar_definicion(
             if (d.multiplicador, d.divisor, d.constante) != (1, 1, 0) || d.rangos.is_some() || !d.opciones.is_empty() || !d.formulas_entradas.is_empty() {
                 return Err("Una variable base no lleva fórmula ni rangos".into());
             }
-            if !(1..=MAX_ESCALA_VARIABLE).contains(&d.escala) {
-                return Err(format!("La escala debe estar entre 1 y {MAX_ESCALA_VARIABLE}"));
+            if !d.escala.is_finite() || !(MIN_ESCALA_VARIABLE..=MAX_ESCALA_VARIABLE).contains(&d.escala) || (d.escala * 100.0 - (d.escala * 100.0).round()).abs() > 1e-6 {
+                return Err(format!("La escala debe estar entre 0.01 y {MAX_ESCALA_VARIABLE} (con hasta 2 decimales)"));
             }
             if d.neutro.abs() > LIMITE_VALOR_VARIABLE {
                 return Err(format!("El valor neutro debe estar entre -{LIMITE_VALOR_VARIABLE} y {LIMITE_VALOR_VARIABLE}"));
@@ -477,9 +484,9 @@ pub mod pruebas {
     use crate::tablero_general::modelos::grupos_por_defecto;
 
     /// Una variable base del grupo 1 (el de serie).
-    pub fn var(id: u16, nombre: &str, abreviatura: &str, neutro: i16, escala: i16) -> DefinicionVariable {
+    pub fn var(id: u16, nombre: &str, abreviatura: &str, neutro: i16, escala: impl Into<f64>) -> DefinicionVariable {
         DefinicionVariable {
-            id, nombre: nombre.into(), abreviatura: abreviatura.into(), neutro, escala, grupo: 1, bases: vec![], opcionales: vec![],
+            id, nombre: nombre.into(), abreviatura: abreviatura.into(), neutro, escala: escala.into(), grupo: 1, bases: vec![], opcionales: vec![],
             multiplicador: 1, divisor: 1, constante: 0, opciones: vec![], rangos: None, parametros: vec![], parametros_opcionales: vec![], formulas_entradas: vec![],
         }
     }
@@ -487,7 +494,7 @@ pub mod pruebas {
     /// Una derivada del grupo 2.
     pub fn derivada(id: u16, nombre: &str, abreviatura: &str, bases: &[u16], opcionales: &[u16]) -> DefinicionVariable {
         DefinicionVariable {
-            id, nombre: nombre.into(), abreviatura: abreviatura.into(), neutro: 0, escala: 1, grupo: 2,
+            id, nombre: nombre.into(), abreviatura: abreviatura.into(), neutro: 0, escala: 1.0, grupo: 2,
             bases: bases.to_vec(), opcionales: opcionales.to_vec(), multiplicador: 1, divisor: 1, constante: 0, opciones: vec![], rangos: None, parametros: vec![], parametros_opcionales: vec![], formulas_entradas: vec![],
         }
     }
@@ -501,6 +508,27 @@ pub mod pruebas {
         let mut g = grupos_por_defecto();
         g.push(GrupoVariables { id: 2, nombre: "Habilidades".into(), tipo: TipoGrupoVariables::Derivadas });
         g
+    }
+
+    #[test]
+    fn la_escala_puede_ser_decimal_y_el_calculo_es_exacto() {
+        // 0.5: cada punto por encima del neutro suma 2
+        let doble = var(1, "Doble", "dob", 10, 0.5);
+        assert_eq!((modificador(&doble, 11), modificador(&doble, 13), modificador(&doble, 9)), (2, 6, -2));
+        // 0.1 y 0.7: con coma flotante normal (7 / 0.1 = 69.99…) saldría uno de menos
+        let decima = var(2, "Decima", "dec", 0, 0.1);
+        assert_eq!(modificador(&decima, 7), 70);
+        // 1.5: 4 puntos → 2 (2.67 hacia abajo); -1 → -1 (−0.67 hacia abajo)
+        let uno_y_medio = var(3, "Mix", "mix", 0, 1.5);
+        assert_eq!((modificador(&uno_y_medio, 4), modificador(&uno_y_medio, -1)), (2, -1));
+        // Se valida: hasta 2 decimales y entre 0.01 y 100
+        let g = grupos_por_defecto();
+        for ok in [0.01, 0.5, 2.25, 100.0] {
+            assert!(validar_definicion(&[], &g, &[], &var(4, "Ok", "ok", 0, ok)).is_ok(), "{ok}");
+        }
+        for mal in [0.0, 0.001, 2.255, 100.5, -1.0, f64::NAN, f64::INFINITY] {
+            assert!(validar_definicion(&[], &g, &[], &var(4, "Mal", "mal", 0, mal)).is_err(), "{mal}");
+        }
     }
 
     #[test]

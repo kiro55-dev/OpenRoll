@@ -15,6 +15,8 @@
     LIMITE_VALOR_VARIABLE,
     MAX_ABREVIATURA_VARIABLE,
     MAX_ESCALA_VARIABLE,
+    MIN_ESCALA_VARIABLE,
+    leerEscala,
     MAX_FACTOR_FORMULA,
     MAX_NOMBRE_VARIABLE,
     VARIABLE_NUEVA,
@@ -71,7 +73,8 @@
   // svelte-ignore state_referenced_locally
   let neutro = $state<number | null>(definicion?.neutro ?? VARIABLE_NUEVA.neutro);
   // svelte-ignore state_referenced_locally
-  let escala = $state<number | null>(definicion?.escala ?? VARIABLE_NUEVA.escala);
+  // La escala se escribe como texto (admite coma y punto) y se enseña siempre con punto
+  let escalaTexto = $state(String(definicion?.escala ?? VARIABLE_NUEVA.escala));
   // svelte-ignore state_referenced_locally
   let dependeDe = $state<number[]>([...(definicion?.bases ?? [])]);
   // svelte-ignore state_referenced_locally
@@ -169,7 +172,7 @@
     nombre = definicion.nombre;
     abreviatura = definicion.abreviatura;
     neutro = definicion.neutro;
-    escala = definicion.escala;
+    escalaTexto = String(definicion.escala);
     dependeDe = [...definicion.bases];
     opcionales = [...definicion.opcionales];
     parametrosFijos = [...(definicion.parametros ?? [])];
@@ -217,7 +220,7 @@
       nombre: nombre.trim(),
       abreviatura: abreviatura.trim(),
       neutro: derivada ? 0 : Number(neutro),
-      escala: derivada ? 1 : Number(escala),
+      escala: derivada ? 1 : (leerEscala(escalaTexto) ?? Number.NaN),
       grupo: definicion?.grupo ?? grupo,
       bases: derivada ? [...dependeDe] : [],
       opcionales: derivada ? [...opcionales] : [],
@@ -283,8 +286,12 @@
       onError("Una variable derivada depende de al menos una variable base o un parámetro");
       return false;
     }
-    if (!derivada && (neutro === null || escala === null || !Number.isInteger(datos.neutro) || !Number.isInteger(datos.escala))) {
-      onError("El valor neutro y la escala deben ser números enteros");
+    if (!derivada && (neutro === null || !Number.isInteger(datos.neutro))) {
+      onError("El valor neutro debe ser un número entero");
+      return false;
+    }
+    if (!derivada && leerEscala(escalaTexto) === null) {
+      onError(`La escala debe estar entre ${MIN_ESCALA_VARIABLE} y ${MAX_ESCALA_VARIABLE}, con hasta 2 decimales (vale la coma o el punto)`);
       return false;
     }
     if (definicion && igualA(datos, definicion)) return true;
@@ -424,13 +431,16 @@
         bind:value={neutro}
       />
       <input
-        type="number"
+        type="text"
+        inputmode="decimal"
         class="campo numero"
-        min="1"
-        max={MAX_ESCALA_VARIABLE}
         aria-label="Escala"
-        title={ayuda("Cada tantos puntos por encima del neutro suma 1 (y por debajo resta 1)")}
-        bind:value={escala}
+        title={ayuda("Cada tantos puntos por encima del neutro suma 1 (y por debajo resta 1). Admite decimales: con 0.5, cada punto suma 2")}
+        bind:value={escalaTexto}
+        onblur={() => {
+          const e = leerEscala(escalaTexto);
+          if (e !== null) escalaTexto = String(e); // «0,5» se queda como «0.5»
+        }}
       />
     {/if}
     <button type="button" class="btn-borrar" onclick={() => borrar()}>{definicion ? "Borrar" : "Quitar"}</button>

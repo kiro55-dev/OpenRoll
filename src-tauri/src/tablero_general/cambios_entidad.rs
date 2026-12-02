@@ -204,7 +204,7 @@ mod tests {
         despues.plantilla_id = Some("3f2a9c1e-7b64-4d2a-9a51-0c8e2d7f6b13".into());
         despues.zona_id = 4;
         despues.foto_url = Some("imagenes/b.png".into());
-        despues.foto_encuadre = EncuadreFoto { x: 10, y: 20, zoom: 150 };
+        despues.foto_encuadre = EncuadreFoto { x: 10, y: 20, zoom: 150, aplastar: true };
         despues.archivos_adjuntos = vec![];
         despues.es_unico = true;
         despues.propietarios = vec![3];

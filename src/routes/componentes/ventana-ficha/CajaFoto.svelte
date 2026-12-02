@@ -10,23 +10,25 @@
   import { EXTENSIONES_IMAGEN, urlDeImagen } from "$lib/imagenes";
   import { esJugador } from "$lib/modo";
   import { zonaSoltar, esImagenArrastrada } from "$lib/arrastreSO";
-  import { ZOOM_MAX, ZOOM_MIN, tamanoEnCaja, type Encuadre } from "$lib/recorteFoto";
+  import { ZOOM_MAX, ZOOM_MIN, cajaDeProporcion, tamanoEnCaja, type Encuadre } from "$lib/recorteFoto";
 
   let {
     foto,
     encuadre = $bindable({ x: 50, y: 50, zoom: ZOOM_MIN }),
+    proporcion = 1,
     onElegir,
     onCambio
   }: {
     foto: string | null;
     encuadre?: Encuadre;
+    /** ancho / alto de la caja: la del cuerpo de la ficha (`proporcionDeCuerpo`), así se encuadra ya con la forma final. */
+    proporcion?: number;
     /** Una ruta del disco (host) o el archivo elegido en el navegador (jugador, que se sube al host). */
     onElegir: (origen: string | File) => void;
     /** El usuario movió o acercó la foto */
     onCambio?: () => void;
   } = $props();
 
-  const LADO = 180; // px de la caja (cuadrada), igual que en el CSS
   const PASO_ZOOM = 1.1;
 
   let caja = $state<HTMLDivElement | null>(null);
@@ -34,13 +36,18 @@
   let arrastrando = $state(false);
   let agarre: { x: number; y: number; encuadre: Encuadre } | null = null;
 
+  /** La caja (lado largo 180 px) con la proporción del cuerpo. */
+  const medida = $derived(cajaDeProporcion(proporcion));
+
   /** Tamaño en px de la foto entera con ese zoom (100 = cubre justo la caja). */
-  const tamano = (zoom: number) => (natural ? tamanoEnCaja(natural, LADO, zoom) : { ancho: LADO, alto: LADO });
+  const tamano = (zoom: number) => (natural ? tamanoEnCaja(natural, medida, zoom) : medida);
 
   const tam = $derived(tamano(encuadre.zoom));
   // Lo que sobra de la foto en cada eje: lo que se puede desplazar
-  const sobra = $derived({ x: tam.ancho - LADO, y: tam.alto - LADO });
+  const sobra = $derived({ x: tam.ancho - medida.ancho, y: tam.alto - medida.alto });
   const hayFoto = $derived(!!foto && natural !== null);
+  /** Con «Aplastar imagen» la foto entera llena la caja: no hay nada que mover ni acercar. */
+  const aplastada = $derived(hayFoto && !!encuadre.aplastar);
 
   const limitar = (n: number, min = 0, max = 100) => Math.max(min, Math.min(max, Math.round(n)));
 
@@ -72,7 +79,7 @@
   }
 
   function alPulsar(e: PointerEvent) {
-    if (e.button !== 0 || !hayFoto) return;
+    if (e.button !== 0 || !hayFoto || aplastada) return;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     agarre = { x: e.clientX, y: e.clientY, encuadre: { ...encuadre } };
     arrastrando = true;
@@ -93,7 +100,7 @@
 
   // Rueda: acerca o aleja manteniendo quieto el punto de la foto que hay bajo el cursor
   function alRueda(e: WheelEvent) {
-    if (!hayFoto || !caja) return;
+    if (!hayFoto || !caja || aplastada) return;
     e.preventDefault();
     const zoom = limitar(encuadre.zoom * (e.deltaY < 0 ? PASO_ZOOM : 1 / PASO_ZOOM), ZOOM_MIN, ZOOM_MAX);
     if (zoom === encuadre.zoom) return;
@@ -104,12 +111,12 @@
     const despues = tamano(zoom);
     // Punto de la foto (en px, con el zoom de antes) que hay bajo el cursor, y el desplazamiento con el que
     // ese mismo punto sigue bajo el cursor con el zoom nuevo
-    const u = { x: ((antes.ancho - LADO) * encuadre.x) / 100 + p.x, y: ((antes.alto - LADO) * encuadre.y) / 100 + p.y };
+    const u = { x: ((antes.ancho - medida.ancho) * encuadre.x) / 100 + p.x, y: ((antes.alto - medida.alto) * encuadre.y) / 100 + p.y };
     const nuevoX = (u.x / antes.ancho) * despues.ancho - p.x;
     const nuevoY = (u.y / antes.alto) * despues.alto - p.y;
 
-    if (despues.ancho - LADO > 0.5) encuadre.x = limitar((nuevoX / (despues.ancho - LADO)) * 100);
-    if (despues.alto - LADO > 0.5) encuadre.y = limitar((nuevoY / (despues.alto - LADO)) * 100);
+    if (despues.ancho - medida.ancho > 0.5) encuadre.x = limitar((nuevoX / (despues.ancho - medida.ancho)) * 100);
+    if (despues.alto - medida.alto > 0.5) encuadre.y = limitar((nuevoY / (despues.alto - medida.alto)) * 100);
     encuadre.zoom = zoom;
     onCambio?.();
   }
@@ -126,7 +133,9 @@
 <div
   class="caja-foto"
   use:zonaSoltar={{ acepta: (a) => a.some((x) => esImagenArrastrada(x, esJugador ? "mapa" : "ficha")) }}
-  class:movible={hayFoto}
+  class:movible={hayFoto && !aplastada}
+  style:width="{medida.ancho}px"
+  style:height="{medida.alto}px"
   class:arrastrando
   role="button"
   tabindex="0"
@@ -138,7 +147,9 @@
   onpointermove={alMover}
   onpointerup={alSoltar}
   onpointercancel={alSoltar}
-  title={ayuda(hayFoto
+  title={ayuda(aplastada
+    ? "Aplastar imagen: la foto entera se estira al tamaño de la ficha\nClic derecho: cambiar la imagen"
+    : hayFoto
     ? "Arrastrar: mover la foto\nRueda: acercar o alejar\nClic derecho: cambiar la imagen"
     : "Clic derecho: elegir imagen\nArrastrar una imagen aquí: ponerla")}
 >
@@ -149,7 +160,9 @@
       draggable="false"
       class:medida={natural !== null}
       style={natural
-        ? `width:${tam.ancho}px;height:${tam.alto}px;left:${(-sobra.x * encuadre.x) / 100}px;top:${(-sobra.y * encuadre.y) / 100}px`
+        ? aplastada
+          ? `width:${medida.ancho}px;height:${medida.alto}px;left:0;top:0`
+          : `width:${tam.ancho}px;height:${tam.alto}px;left:${(-sobra.x * encuadre.x) / 100}px;top:${(-sobra.y * encuadre.y) / 100}px`
         : ""}
       onload={(e) => {
         const img = e.currentTarget as HTMLImageElement;
@@ -167,8 +180,8 @@
 <style>
   .caja-foto {
     position: relative;
-    box-sizing: content-box; /* el área de la foto mide justo LADO, sin restar el borde */
-    width: 180px; height: 180px; flex-shrink: 0;
+    box-sizing: content-box; /* el área de la foto mide justo lo que dice `medida`, sin restar el borde */
+    flex-shrink: 0; /* el tamaño lo pone el componente según la proporción del cuerpo */
     background: #09090b; border: 1px dashed #52525b; border-radius: 6px; overflow: hidden;
     display: flex; align-items: center; justify-content: center; cursor: pointer;
     touch-action: none; user-select: none;

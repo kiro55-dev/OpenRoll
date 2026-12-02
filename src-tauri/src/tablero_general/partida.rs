@@ -533,7 +533,7 @@ fn limpiar_variable(d: DefinicionVariable, grupos: &[GrupoVariables]) -> Definic
         nombre: d.nombre.split_whitespace().collect::<Vec<_>>().join(" "),
         abreviatura: d.abreviatura.trim().to_string(),
         neutro: if derivada { 0 } else { d.neutro },
-        escala: if derivada { 1 } else { d.escala },
+        escala: if derivada { 1.0 } else { d.escala },
         // Una base no lleva fórmula ni opciones
         multiplicador: if derivada { d.multiplicador } else { 1 },
         divisor: if derivada { d.divisor } else { 1 },
@@ -2149,7 +2149,7 @@ mod tests_partidas {
             grupo: habilidades.id, bases: vec![des.id], opcionales: vec![com.id], ..var(0, "Acrobacias", "acro", 77, 9)
         };
         let acro = crear_definicion_variable_en(acro, &state).unwrap();
-        assert_eq!((acro.neutro, acro.escala), (0, 1));
+        assert_eq!((acro.neutro, acro.escala), (0, 1.0));
         // Una base en el grupo de derivadas, o una derivada sin bases, no valen
         assert!(crear_definicion_variable_en(DefinicionVariable { grupo: 2, ..var(0, "Sigilo", "sig", 10, 2) }, &state).is_err());
 

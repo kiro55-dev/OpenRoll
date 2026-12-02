@@ -13,13 +13,13 @@ use crate::tablero_general::modelos::*;
 const CARACTERISTICAS: u16 = 1;
 
 /// Una variable base. Con neutro 10 y escala 2 su resultado es el modificador de D&D (12 → +1); con 0 y 1, es su valor.
-fn base(id: u16, nombre: &str, abreviatura: &str, grupo: u16, neutro: i16, escala: i16) -> DefinicionVariable {
+fn base(id: u16, nombre: &str, abreviatura: &str, grupo: u16, neutro: i16, escala: impl Into<f64>) -> DefinicionVariable {
     DefinicionVariable {
         id,
         nombre: nombre.into(),
         abreviatura: abreviatura.into(),
         neutro,
-        escala,
+        escala: escala.into(),
         grupo,
         bases: vec![],
         opcionales: vec![],
@@ -556,7 +556,7 @@ mod tests {
             let id_grupo = c.grupos_variables.iter().find(|g| g.nombre == grupo).unwrap().id;
             let del_grupo: Vec<&str> = c.variables.iter().filter(|d| d.grupo == id_grupo).map(|d| d.nombre.as_str()).collect();
             assert_eq!(del_grupo, nombres, "{grupo}");
-            assert!(c.variables.iter().filter(|d| d.grupo == id_grupo).all(|d| d.bases.is_empty() && (d.neutro, d.escala) == (0, 1)));
+            assert!(c.variables.iter().filter(|d| d.grupo == id_grupo).all(|d| d.bases.is_empty() && (d.neutro, d.escala) == (0, 1.0)));
         }
 
         // Los archivos de texto de la hoja; los rasgos de personalidad, ideales, vínculos y defectos van juntos en uno

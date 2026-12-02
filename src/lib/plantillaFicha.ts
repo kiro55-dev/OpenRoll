@@ -58,6 +58,8 @@ export interface EncuadrePlantilla {
   x: number;
   y: number;
   zoom: number;
+  /** «Aplastar imagen»: la foto entera se estira a la caja. Una plantilla de antes no lo trae (desmarcado). */
+  aplastar?: boolean;
 }
 
 export interface FotoPlantilla {
@@ -410,7 +412,8 @@ function leerFoto(f: Record<string, unknown>): FotoPlantilla {
   if (!/^[A-Za-z0-9+/=\s]*$/.test(datos)) throw new Error("La plantilla está dañada (foto)");
   const e = f.encuadre && typeof f.encuadre === "object" ? (f.encuadre as Record<string, unknown>) : {};
   const n = (v: unknown, def: number, min: number, max: number) => (typeof v === "number" && Number.isFinite(v) ? acotar(v, min, max) : def);
-  return { mime, datos, encuadre: { x: n(e.x, 50, 0, 100), y: n(e.y, 50, 0, 100), zoom: n(e.zoom, 100, 100, 400) } };
+  // `aplastar` solo vale si es un booleano de verdad (una plantilla vieja no lo trae: desmarcado)
+  return { mime, datos, encuadre: { x: n(e.x, 50, 0, 100), y: n(e.y, 50, 0, 100), zoom: n(e.zoom, 100, 100, 400), aplastar: e.aplastar === true } };
 }
 
 // ------------------------------------------------------------------

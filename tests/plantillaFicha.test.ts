@@ -116,7 +116,7 @@ describe("leer una plantilla (archivo de fuera)", () => {
     expect(leida.ficha?.vision).toBe(10000);
     expect(leida.ficha?.parametros[0].valor).toBe(32767);
     expect(leida.ficha?.variables[0].valor).toBe(-9999);
-    expect(leida.foto?.encuadre).toEqual({ x: 100, y: 0, zoom: 100 });
+    expect(leida.foto?.encuadre).toEqual({ x: 100, y: 0, zoom: 100, aplastar: false });
   });
 });
 
@@ -376,6 +376,20 @@ describe("la huella del conjunto en la plantilla", () => {
     expect(esMismoConjunto(conHuella(null), { conjunto: "D&D 5e (2)", huella: H1 })).toBe(false);
     expect(esMismoConjunto(conHuella(null), { conjunto: "D&D 5e", huella: H1 })).toBe(true);
     expect(esMismoConjunto(conHuella(H1), { conjunto: "D&D 5e (2)" })).toBe(false);
+  });
+
+  it("la foto lleva «aplastar» en su encuadre: solo vale un booleano, y la plantilla tiene el check y la caja con la proporción del cuerpo", () => {
+    const conFoto = (encuadre: unknown) =>
+      leerPlantilla(generarPlantilla({ ...datosDePlantilla({ definiciones: PARAMETROS, grupos: GRUPOS, variables: VARIABLES, conjunto: "X", entidad: ficha(), idFicha: 1, foto: { mime: "image/png", datos: "AAAA", encuadre: { x: 1, y: 2, zoom: 150 } } }), foto: { mime: "image/png", datos: "AAAA", encuadre } } as never));
+    expect(conFoto({ x: 1, y: 2, zoom: 150, aplastar: true }).foto?.encuadre).toEqual({ x: 1, y: 2, zoom: 150, aplastar: true });
+    expect(conFoto({ x: 1, y: 2, zoom: 150 }).foto?.encuadre.aplastar).toBe(false); // una plantilla de antes
+    expect(conFoto({ x: 1, y: 2, zoom: 150, aplastar: "si" }).foto?.encuadre.aplastar).toBe(false);
+    expect(plantillaHtml).toContain('id="aplastar-foto"');
+    expect(plantillaHtml).toContain("PROPORCION_MAX = 10");
+  });
+
+  it("el JavaScript de la plantilla calcula la escala en centésimas (admite decimales)", () => {
+    expect(plantillaHtml).toContain("Math.floor(((v - b.neutro) * 100) / Math.max(1, Math.round(b.escala * 100)))");
   });
 
   it("el JavaScript de la plantilla conserva la huella al guardar", () => {

@@ -45,9 +45,11 @@
   .fila { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
   .unidad { color: #71717a; font-size: 12px; }
   .foto { display: flex; flex-direction: column; gap: 6px; align-items: center; }
-  .caja { position: relative; width: 180px; height: 180px; overflow: hidden; border: 1px dashed #52525b; border-radius: 8px;
+  .caja { position: relative; width: 180px; height: 180px; flex-shrink: 0; overflow: hidden; border: 1px dashed #52525b; border-radius: 8px;
           background: #09090b; display: flex; align-items: center; justify-content: center; touch-action: none; user-select: none; }
   .caja.movible { cursor: grab; }
+  .aplastar { display: inline-flex; align-items: center; gap: 5px; color: #a1a1aa; font-size: 12px; cursor: pointer; }
+  .aplastar input { margin: 0; cursor: pointer; accent-color: #3b82f6; }
   .caja.sobre { border-color: #3b82f6; background: #0b1220; }
   .caja img { position: absolute; max-width: none; pointer-events: none; }
   .caja .vacia { color: #52525b; text-align: center; font-size: 12px; padding: 10px; }
@@ -107,6 +109,7 @@
           <button type="button" class="secundario" id="elegir-foto">Cambiar foto</button>
           <button type="button" class="secundario" id="quitar-foto">Quitar</button>
         </div>
+        <label class="aplastar" id="fila-aplastar" title="La foto entera se adapta al tamaño de la ficha, deformada (como estirarla en Paint). Al desmarcarlo vuelve a como estaba"><input type="checkbox" id="aplastar-foto"> Aplastar imagen</label>
         <p class="ayuda" id="ayuda-foto">Arrastra para mover · rueda para acercar</p>
         <input type="file" id="archivo-foto" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/svg+xml,image/avif" hidden />
       </div>
@@ -225,7 +228,8 @@
     const b = defs.variables.find((x) => x.id === id && !esDerivada(x));
     if (!b) return 0;
     const v = estado.variables[id] ? estado.variables[id].valor : b.neutro;
-    return Math.floor((v - b.neutro) / Math.max(1, b.escala));
+    // En centésimas enteras (la escala puede ser decimal: 0.5 = cada punto suma 2), igual que en OpenRoll
+    return Math.floor(((v - b.neutro) * 100) / Math.max(1, Math.round(b.escala * 100)));
   }
   // La fórmula individual de una entrada (si la tiene) se aplica a lo que aporta ANTES de sumarlas todas
   function deEntrada(d, tipo, id, valor) {
@@ -281,7 +285,7 @@
     c.classList.toggle("unica", estado.unico);
     fila("Tipo", tipo, unico);
     const lado = (i) => el("input", { type: "number", min: 1, max: MAX_CUERPO, value: estado.cuerpo[i],
-      oninput: (e) => { estado.cuerpo[i] = acotar(e.target.value, 1, MAX_CUERPO); marcar(); } });
+      oninput: (e) => { estado.cuerpo[i] = acotar(e.target.value, 1, MAX_CUERPO); colocar(); marcar(); } });
     fila("Cuerpo", lado(0), el("span", { class: "unidad", texto: "×" }), lado(1), el("span", { class: "unidad", texto: "casillas" }));
     fila("Visión nocturna", el("input", { type: "number", min: 0, max: MAX_VISION, value: estado.vision,
       oninput: (e) => { estado.vision = acotar(e.target.value, 0, MAX_VISION); marcar(); } }), el("span", { class: "unidad", texto: "m" }));
@@ -478,28 +482,42 @@
   }
 
   // ---------------------------------------------------------------- foto (misma cuenta que la caja de foto de OpenRoll)
-  const LADO = 180, ZOOM_MIN = 100, ZOOM_MAX = 400;
+  // La caja tiene la proporción del cuerpo (ancho × alto en casillas), acotada a 1:10 – 10:1, con el lado largo de 180 px: así se encuadra ya
+  // con la forma de la ficha. «Aplastar imagen» estira la foto entera a la caja (deformada); x, y y zoom se conservan para cuando se desmarque.
+  const LADO = 180, ZOOM_MIN = 100, ZOOM_MAX = 400, PROPORCION_MAX = 10;
   let natural = null, img = null, agarre = null;
+  function medida() {
+    const p = Math.min(PROPORCION_MAX, Math.max(1 / PROPORCION_MAX, estado.cuerpo[0] / estado.cuerpo[1]));
+    return p >= 1 ? { ancho: LADO, alto: LADO / p } : { ancho: LADO * p, alto: LADO };
+  }
+  const aplastada = () => !!(estado.foto && estado.foto.encuadre.aplastar);
   const tamano = (zoom) => {
-    const escala = (Math.max(LADO / natural.ancho, LADO / natural.alto) * zoom) / 100;
+    const m = medida();
+    const escala = (Math.max(m.ancho / natural.ancho, m.alto / natural.alto) * zoom) / 100;
     return { ancho: natural.ancho * escala, alto: natural.alto * escala };
   };
   function colocar() {
+    const m = medida();
+    $("caja").style.width = m.ancho + "px";
+    $("caja").style.height = m.alto + "px";
+    $("caja").classList.toggle("movible", !!estado.foto && !aplastada());
+    $("ayuda-foto").hidden = !estado.foto || aplastada();
     if (!img || !natural || !estado.foto) return;
-    const enc = estado.foto.encuadre, t = tamano(enc.zoom);
+    const enc = estado.foto.encuadre, t = aplastada() ? m : tamano(enc.zoom);
     img.style.width = t.ancho + "px";
     img.style.height = t.alto + "px";
-    img.style.left = (-(t.ancho - LADO) * enc.x) / 100 + "px";
-    img.style.top = (-(t.alto - LADO) * enc.y) / 100 + "px";
+    img.style.left = aplastada() ? "0px" : (-(t.ancho - m.ancho) * enc.x) / 100 + "px";
+    img.style.top = aplastada() ? "0px" : (-(t.alto - m.alto) * enc.y) / 100 + "px";
   }
   function pintarFoto() {
     const caja = $("caja");
     if (img) { img.remove(); img = null; }
     natural = null;
     $("sin-foto").hidden = !!estado.foto;
-    caja.classList.toggle("movible", !!estado.foto);
     $("quitar-foto").hidden = !estado.foto;
-    $("ayuda-foto").hidden = !estado.foto;
+    $("fila-aplastar").hidden = !estado.foto;
+    $("aplastar-foto").checked = aplastada();
+    colocar();
     if (!estado.foto) return;
     img = el("img", { alt: "" });
     img.onload = () => { natural = { ancho: img.naturalWidth, alto: img.naturalHeight }; colocar(); };
@@ -508,13 +526,13 @@
   }
   const limitar = (n, min = 0, max = 100) => Math.max(min, Math.min(max, Math.round(n)));
   $("caja").addEventListener("pointerdown", (e) => {
-    if (e.button !== 0 || !estado.foto || !natural) return;
+    if (e.button !== 0 || !estado.foto || !natural || aplastada()) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     agarre = { x: e.clientX, y: e.clientY, enc: { ...estado.foto.encuadre } };
   });
   $("caja").addEventListener("pointermove", (e) => {
     if (!agarre) return;
-    const t = tamano(estado.foto.encuadre.zoom), sx = t.ancho - LADO, sy = t.alto - LADO;
+    const t = tamano(estado.foto.encuadre.zoom), m = medida(), sx = t.ancho - m.ancho, sy = t.alto - m.alto;
     if (sx > 0.5) estado.foto.encuadre.x = limitar(agarre.enc.x - ((e.clientX - agarre.x) / sx) * 100);
     if (sy > 0.5) estado.foto.encuadre.y = limitar(agarre.enc.y - ((e.clientY - agarre.y) / sy) * 100);
     colocar(); marcar();
@@ -523,18 +541,18 @@
   $("caja").addEventListener("pointerup", soltar);
   $("caja").addEventListener("pointercancel", soltar);
   $("caja").addEventListener("wheel", (e) => {
-    if (!estado.foto || !natural) return;
+    if (!estado.foto || !natural || aplastada()) return;
     e.preventDefault();
     const enc = estado.foto.encuadre;
     const zoom = limitar(enc.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1), ZOOM_MIN, ZOOM_MAX);
     if (zoom === enc.zoom) return;
     const r = $("caja").getBoundingClientRect();
     const p = { x: e.clientX - r.left, y: e.clientY - r.top };
-    const antes = tamano(enc.zoom), despues = tamano(zoom);
-    const u = { x: ((antes.ancho - LADO) * enc.x) / 100 + p.x, y: ((antes.alto - LADO) * enc.y) / 100 + p.y };
+    const antes = tamano(enc.zoom), despues = tamano(zoom), m = medida();
+    const u = { x: ((antes.ancho - m.ancho) * enc.x) / 100 + p.x, y: ((antes.alto - m.alto) * enc.y) / 100 + p.y };
     const nx = (u.x / antes.ancho) * despues.ancho - p.x, ny = (u.y / antes.alto) * despues.alto - p.y;
-    if (despues.ancho - LADO > 0.5) enc.x = limitar((nx / (despues.ancho - LADO)) * 100);
-    if (despues.alto - LADO > 0.5) enc.y = limitar((ny / (despues.alto - LADO)) * 100);
+    if (despues.ancho - m.ancho > 0.5) enc.x = limitar((nx / (despues.ancho - m.ancho)) * 100);
+    if (despues.alto - m.alto > 0.5) enc.y = limitar((ny / (despues.alto - m.alto)) * 100);
     enc.zoom = zoom;
     colocar(); marcar();
   }, { passive: false });
@@ -569,7 +587,7 @@
     try {
       const url = await prepararFoto(archivo);
       const coma = url.indexOf(",");
-      estado.foto = { mime: url.slice(5, url.indexOf(";")), datos: url.slice(coma + 1), encuadre: { x: 50, y: 50, zoom: 100 } };
+      estado.foto = { mime: url.slice(5, url.indexOf(";")), datos: url.slice(coma + 1), encuadre: { x: 50, y: 50, zoom: 100, aplastar: aplastada() } };
       pintarFoto(); marcar(); error("");
     } catch (err) {
       error("No se pudo usar la imagen: " + (err && err.message ? err.message : err));
@@ -578,6 +596,11 @@
   $("elegir-foto").addEventListener("click", () => $("archivo-foto").click());
   $("archivo-foto").addEventListener("change", (e) => { if (e.target.files[0]) ponerFoto(e.target.files[0]); e.target.value = ""; });
   $("quitar-foto").addEventListener("click", () => { estado.foto = null; pintarFoto(); marcar(); });
+  $("aplastar-foto").addEventListener("change", (e) => {
+    if (!estado.foto) return;
+    estado.foto.encuadre.aplastar = e.target.checked;
+    colocar(); marcar();
+  });
   $("caja").addEventListener("dragover", (e) => { e.preventDefault(); $("caja").classList.add("sobre"); });
   $("caja").addEventListener("dragleave", () => $("caja").classList.remove("sobre"));
   $("caja").addEventListener("drop", (e) => {

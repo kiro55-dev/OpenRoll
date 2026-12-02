@@ -1033,7 +1033,7 @@ mod tests {
         assert!(mal(&|c| c.parametros.push(repetido.clone())).is_err(), "mismo nombre de parámetro");
         assert!(mal(&|c| c.parametros[0].representar_mapa = Some(Forma::Rombo(vec![1, 2]))).is_err(), "color mal");
         assert!(mal(&|c| c.variables.push(var(1, "Otra", "o", 10, 2))).is_err(), "variable con el mismo id");
-        assert!(mal(&|c| c.variables[0].escala = 0).is_err(), "escala");
+        assert!(mal(&|c| c.variables[0].escala = 0.0).is_err(), "escala");
         assert!(mal(&|c| c.variables.push(derivada(9, "Sigilo", "sig", &[77], &[]))).is_err(), "base inexistente");
         assert!(mal(&|c| c.variables.push(derivada(9, "Sigilo", "sig", &[4], &[]))).is_err(), "base que es derivada");
         assert!(mal(&|c| c.variables[2].grupo = 9).is_err(), "grupo inexistente");

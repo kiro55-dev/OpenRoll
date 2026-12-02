@@ -7,6 +7,7 @@ import {
   calcularParametro,
   desgloseResultado,
   formulaVariable,
+  leerEscala,
   recalcularParametros,
   textoCalculo,
   tieneFormula,
@@ -46,6 +47,19 @@ describe("resultado de una variable (igual que variables::modificador en Rust)",
     expect(modificadorVariable(fuerza, 20)).toBe(5);
     expect(modificadorVariable(cordura, 9)).toBe(0);
     expect(modificadorVariable(cordura, 6)).toBe(-1);
+  });
+
+  it("la escala puede ser decimal y el cálculo es exacto (como en Rust)", () => {
+    const doble = base(1, "Doble", "dob", 10, 0.5);
+    expect([11, 13, 9].map((v) => modificadorVariable(doble, v))).toEqual([2, 6, -2]);
+    expect(modificadorVariable(base(2, "Decima", "dec", 0, 0.1), 7)).toBe(70); // 7 / 0.1 = 69.99… en coma flotante normal
+    const mixta = base(3, "Mix", "mix", 0, 1.5);
+    expect([modificadorVariable(mixta, 4), modificadorVariable(mixta, -1)]).toEqual([2, -1]);
+  });
+
+  it("el campo de la escala admite coma y punto, hasta 2 decimales y entre 0.01 y 100", () => {
+    expect(["2", "0,5", "0.5", " 1,25 ", ".5", "100", "0.01"].map(leerEscala)).toEqual([2, 0.5, 0.5, 1.25, 0.5, 100, 0.01]);
+    for (const mal of ["", "abc", "0", "0.001", "2.255", "100.5", "1,2,3", "-1", "1e2", "2."]) expect(leerEscala(mal), mal).toBeNull();
   });
 
   it("se escribe con signo si es positivo", () => {

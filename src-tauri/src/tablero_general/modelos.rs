@@ -273,8 +273,9 @@ pub struct DefinicionVariable {
     pub abreviatura: String,
     /// Valor con el que el resultado es 0.
     pub neutro: i16,
-    /// Cuántos puntos por encima (o por debajo) del neutro suman (o restan) 1. Siempre ≥ 1.
-    pub escala: i16,
+    /// Cuántos puntos por encima (o por debajo) del neutro suman (o restan) 1: puede ser decimal, con hasta 2 decimales (`0.5` = cada punto
+    /// suma 2). Entre `MIN_ESCALA_VARIABLE` y `MAX_ESCALA_VARIABLE`. El resultado se calcula con centésimas enteras (`variables::modificador`).
+    pub escala: f64,
     /// El grupo al que pertenece (`GrupoVariables.id`). Las partidas antiguas traen 0: se pasan al primer grupo de bases.
     #[serde(default)]
     pub grupo: u16,
@@ -577,16 +578,21 @@ pub const ZOOM_MAX: u16 = 400;
 /// el WebP y lo manda a Rust). `zoom` en % (100 = la foto cubre justo el cuadrado, hasta `ZOOM_MAX`);
 /// `x` e `y` (0-100) eligen qué parte de lo que sobra se ve: 0 = arriba/izquierda, 50 = centro. Se guarda
 /// para que, al volver a abrir la ficha, la foto aparezca como se dejó y se pueda seguir moviendo.
+/// La caja de encuadre tiene la proporción del cuerpo de la ficha (ancho × alto en casillas, acotada a 1:10–10:1) y la miniatura sale con
+/// ella. `aplastar`: en vez de recortar, la foto ENTERA se estira al tamaño de la caja (deformada, como en Paint); `x`, `y` y `zoom` se
+/// conservan, así al desmarcarlo vuelve el encuadre de antes.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EncuadreFoto {
     pub x: u8,
     pub y: u8,
     pub zoom: u16,
+    #[serde(default)]
+    pub aplastar: bool,
 }
 
 impl Default for EncuadreFoto {
     fn default() -> Self {
-        EncuadreFoto { x: 50, y: 50, zoom: ZOOM_MIN }
+        EncuadreFoto { x: 50, y: 50, zoom: ZOOM_MIN, aplastar: false }
     }
 }
 
@@ -1011,20 +1017,25 @@ mod tests {
         let antigua = r#"{"id":3,"nombre":"Orco","tipo":"Enemigo","parametros":[],"cuerpo":"Pequenio",
             "zona_id":1,"foto_url":null,"archivos_adjuntos":[],"es_unico":false}"#;
         let e: Entidad = serde_json::from_str(antigua).unwrap();
-        assert_eq!(e.foto_encuadre, EncuadreFoto { x: 50, y: 50, zoom: 100 });
+        assert_eq!(e.foto_encuadre, EncuadreFoto { x: 50, y: 50, zoom: 100, aplastar: false });
         assert_eq!(e.miniatura_url, None);
         assert_eq!(e.vision, 0, "una ficha de antes de la visión nace con 0 (sin definir)");
 
         // Con encuadre: se conserva al guardar y releer
         let mut e = e;
-        e.foto_encuadre = EncuadreFoto { x: 10, y: 80, zoom: 250 };
+        e.foto_encuadre = EncuadreFoto { x: 10, y: 80, zoom: 250, aplastar: true };
         let releida: Entidad = serde_json::from_str(&serde_json::to_string(&e).unwrap()).unwrap();
-        assert_eq!(releida.foto_encuadre, EncuadreFoto { x: 10, y: 80, zoom: 250 });
+        assert_eq!(releida.foto_encuadre, EncuadreFoto { x: 10, y: 80, zoom: 250, aplastar: true });
+        // Un encuadre guardado antes de «aplastar» (sin el campo) lo deja desmarcado
+        let con_encuadre_viejo = r#"{"id":3,"nombre":"Orco","tipo":"Enemigo","parametros":[],"cuerpo":"Pequenio",
+            "zona_id":1,"foto_url":null,"foto_encuadre":{"x":10,"y":80,"zoom":250},"archivos_adjuntos":[],"es_unico":false}"#;
+        let e: Entidad = serde_json::from_str(con_encuadre_viejo).unwrap();
+        assert_eq!(e.foto_encuadre, EncuadreFoto { x: 10, y: 80, zoom: 250, aplastar: false });
 
         assert!(EncuadreFoto::default().es_valido());
-        assert!(!EncuadreFoto { x: 101, y: 0, zoom: 100 }.es_valido());
-        assert!(!EncuadreFoto { x: 0, y: 0, zoom: 99 }.es_valido());
-        assert!(!EncuadreFoto { x: 0, y: 0, zoom: 401 }.es_valido());
+        assert!(!EncuadreFoto { x: 101, y: 0, zoom: 100, aplastar: false }.es_valido());
+        assert!(!EncuadreFoto { x: 0, y: 0, zoom: 99, aplastar: false }.es_valido());
+        assert!(!EncuadreFoto { x: 0, y: 0, zoom: 401, aplastar: false }.es_valido());
     }
 
     #[test]

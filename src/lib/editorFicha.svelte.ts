@@ -24,7 +24,7 @@ import {
   textoModificador
 } from "$lib/variables";
 import { importarImagen, urlDeImagen } from "$lib/imagenes";
-import { cargarImagen, encuadreCentrado, miniaturaWebp, type Encuadre } from "$lib/recorteFoto";
+import { cargarImagen, encuadreCentrado, miniaturaWebp, proporcionDeCuerpo, type Encuadre } from "$lib/recorteFoto";
 import { aplicarAFicha, MAX_ARCHIVOS_TEXTO, type ArchivoPlantilla, type PlantillaLeida } from "$lib/plantillaFicha";
 import { conjuntoActual, huellaConjuntoActual, importarFotoPlantilla } from "$lib/plantillaIo";
 import { macros } from "$lib/macros.svelte";
@@ -113,6 +113,8 @@ export class EditorFicha {
   // o cambió la foto, al guardar se recorta aquí y se manda a Rust la miniatura ya hecha.
   #encuadreTocado = false;
   #fotoCambiada = false;
+  /** La proporción de la caja al abrir la ficha: si cambia el cuerpo, la miniatura (hecha con la de antes) se rehace al guardar. */
+  #proporcionAlAbrir = 1;
 
   /** CajaFoto avisa cuando el usuario mueve o acerca la foto. */
   encuadreCambiado() {
@@ -140,6 +142,7 @@ export class EditorFicha {
     // La foto con la que nace un borrador (ficha creada arrastrando una imagen) es de esta sesión
     if (esBorrador && entidad.foto_url) this.#sesion.push(entidad.foto_url);
     this.#original = structuredClone($state.snapshot(entidad) as Entidad);
+    this.#proporcionAlAbrir = this.proporcionFoto;
   }
 
   /**
@@ -368,6 +371,17 @@ export class EditorFicha {
   }
   set cuerpoY(v: number) {
     this.#ponerCuerpo(this.cuerpoX, v);
+  }
+
+  /** La proporción de la caja de la foto: la del cuerpo (ancho / alto en casillas, acotada a 1:10 – 10:1). */
+  get proporcionFoto(): number {
+    return proporcionDeCuerpo(this.cuerpoX, this.cuerpoY);
+  }
+
+  /** El check «Aplastar imagen»: la foto entera se estira a la caja; x, y y zoom se conservan para cuando se desmarque. */
+  aplastarFoto(aplastar: boolean) {
+    this.entidad.foto_encuadre = { ...this.entidad.foto_encuadre, aplastar };
+    this.#encuadreTocado = true;
   }
 
   #ponerCuerpo(x: unknown, y: unknown) {
@@ -675,8 +689,8 @@ export class EditorFicha {
     try {
       const nueva = await importarImagen(origen, "ficha");
       if (nueva !== this.entidad.foto_url) {
-        // Otra foto: se empieza centrada y hay que rehacer la miniatura (la propia era de la foto anterior)
-        this.entidad.foto_encuadre = encuadreCentrado();
+        // Otra foto: se empieza centrada (conservando «Aplastar imagen») y hay que rehacer la miniatura (la propia era de la foto anterior)
+        this.entidad.foto_encuadre = { ...encuadreCentrado(), aplastar: !!this.entidad.foto_encuadre?.aplastar };
         this.#fotoCambiada = true;
       }
       this.entidad.foto_url = nueva;
@@ -724,12 +738,14 @@ export class EditorFicha {
   /** Recorta la foto con el encuadre elegido y manda la miniatura a Rust. Un fallo aquí no impide guardar la ficha. */
   async #guardarMiniatura() {
     const foto = this.entidad.foto_url;
-    if (!foto || !(this.#encuadreTocado || this.#fotoCambiada)) return;
+    const proporcion = this.proporcionFoto;
+    if (!foto || !(this.#encuadreTocado || this.#fotoCambiada || proporcion !== this.#proporcionAlAbrir)) return;
     try {
-      const datos = await miniaturaWebp(await cargarImagen(urlDeImagen(foto)), $state.snapshot(this.entidad.foto_encuadre) as Encuadre);
+      const datos = await miniaturaWebp(await cargarImagen(urlDeImagen(foto)), $state.snapshot(this.entidad.foto_encuadre) as Encuadre, proporcion);
       await invoke("guardar_miniatura_ficha", { id: this.entidad.id, datos });
       await partida.recargarEntidades(); // la ficha ya tiene la ruta de la miniatura nueva
       this.#encuadreTocado = this.#fotoCambiada = false;
+      this.#proporcionAlAbrir = proporcion;
     } catch (err) {
       console.warn("No se pudo guardar la miniatura de la ficha:", err);
       partida.avisar(`La ficha se guardó, pero no se pudo actualizar su miniatura: ${err instanceof Error ? err.message : String(err)}`);
