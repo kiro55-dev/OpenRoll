@@ -9,7 +9,8 @@
   import { zonaSoltar, esCualquierArchivo } from "$lib/arrastreSO";
   import { MAX_CARACTERES_ARCHIVO } from "$lib/plantillaFicha";
 
-  let { editor }: { editor: EditorFicha } = $props();
+  /** `grande`: el visor ocupa todo el hueco que le deje la ventana (pestaña «Archivos»), en vez de 100 px. */
+  let { editor, grande = false }: { editor: EditorFicha; grande?: boolean } = $props();
 
   let barra = $state<HTMLDivElement | null>(null);
   let puedeIzq = $state(false);
@@ -135,7 +136,7 @@
   }
 </script>
 
-<div class="zona-archivos" use:zonaSoltar={{ acepta: (a) => !esJugador && a.some(esCualquierArchivo) }}>
+<div class="zona-archivos" class:grande use:zonaSoltar={{ acepta: (a) => !esJugador && a.some(esCualquierArchivo) }}>
   <div class="barra-pestanas">
     {#if puedeIzq}
       <button type="button" class="btn-flecha" onclick={() => desplazar(-100)} title={ayuda("Desplazar a la izquierda")}>◀</button>
@@ -275,6 +276,9 @@
   .btn-anadir:hover { color: white; background: #27272a; }
 
   .visor { height: 100px; padding: 4px; }
+  .grande { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; }
+  .grande .visor { flex: 1 1 340px; height: auto; min-height: 120px; display: flex; flex-direction: column; }
+  .grande textarea, .grande .placeholder { flex: 1 1 auto; height: auto; min-height: 0; }
   textarea {
     width: 100%; height: 100%; box-sizing: border-box; resize: none; outline: none;
     background: transparent; border: none; color: #e4e4e7; font-family: inherit; font-size: 11px;

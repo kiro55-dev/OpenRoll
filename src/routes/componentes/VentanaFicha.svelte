@@ -430,12 +430,13 @@
   <div class="cuerpo-ficha">
     <div class="subpestanas" role="tablist" aria-label="Secciones de la ficha">
       <button type="button" role="tab" aria-selected={editor.seccion === "ficha"} class:activa={editor.seccion === "ficha"} onclick={() => (editor.seccion = "ficha")}>Ficha</button>
-      <button type="button" role="tab" aria-selected={editor.seccion === "parametros"} class:activa={editor.seccion === "parametros"} onclick={() => (editor.seccion = "parametros")}>Parámetros visuales y archivos</button>
+      <button type="button" role="tab" aria-selected={editor.seccion === "parametros"} class:activa={editor.seccion === "parametros"} onclick={() => (editor.seccion = "parametros")}>Parámetros visuales</button>
+      <button type="button" role="tab" aria-selected={editor.seccion === "archivos"} class:activa={editor.seccion === "archivos"} onclick={() => (editor.seccion = "archivos")}>Archivos</button>
       <button type="button" role="tab" aria-selected={editor.seccion === "variables"} class:activa={editor.seccion === "variables"} onclick={() => (editor.seccion = "variables")}>Variables</button>
     </div>
 
     <!-- Lo que se escribe está en el editor, no en la pestaña: cambiar de pestaña no pierde nada -->
-    <div class="seccion">
+    <div class="seccion" class:de-archivos={editor.seccion === "archivos"}>
       {#if editor.seccion === "ficha"}
         <!-- Todo en una: foto y datos, los archivos adjuntos y las variables (como la plantilla) -->
         <h3 class="titulo-seccion">Parámetros visuales</h3>
@@ -447,7 +448,9 @@
         {/if}
       {:else if editor.seccion === "parametros"}
         {@render datos()}
-        <AdjuntosFicha {editor} />
+      {:else if editor.seccion === "archivos"}
+        <!-- Aquí el visor ocupa toda la sección: crece y encoge con la ventana al redimensionarla -->
+        <AdjuntosFicha {editor} grande />
       {:else}
         {@render variables(false)}
       {/if}
@@ -528,6 +531,8 @@
   .cuerpo-ficha { padding: 10px; display: flex; flex-direction: column; gap: 8px; }
   /* Con mucho contenido (las variables, los parámetros...) la sección hace scroll y las pestañas y los botones se quedan a la vista */
   .seccion { display: flex; flex-direction: column; gap: 10px; max-height: min(68vh, 640px); overflow-y: auto; padding-right: 4px; scrollbar-width: thin; scrollbar-color: #3f3f46 transparent; }
+  /* En «Archivos» el visor se queda con todo el hueco de la ventana (con un alto propio mientras no se redimensione) */
+  .seccion.de-archivos { flex: 1 1 auto; min-height: 0; }
   .seccion::-webkit-scrollbar { width: 4px; }
   .seccion::-webkit-scrollbar-thumb { background: #3f3f46; border-radius: 4px; }
   .titulo-seccion { margin: 4px 0 0; font-size: 11px; font-weight: 700; color: #93c5fd; text-transform: uppercase; letter-spacing: 0.04em; }
