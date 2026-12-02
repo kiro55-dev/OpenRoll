@@ -50,6 +50,10 @@ pub struct VistaJugador {
     /// Las macros asociadas a las fichas e instancias que controla.
     #[serde(default)]
     pub asociaciones_macro: Vec<AsociacionMacro>,
+    /// La huella del conjunto de parámetros en uso (`conjuntos::huella`), calculada sobre lo completo: la plantilla que exporta
+    /// el jugador la lleva para que al importar se sepa si es del mismo conjunto.
+    #[serde(default)]
+    pub huella_conjunto: String,
 }
 
 /// Lo que cambió en la vista de un jugador. Lo que no aparece, sigue igual.
@@ -94,6 +98,8 @@ pub struct Cambios {
     pub macros: Option<Vec<Macro>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asociaciones_macro: Option<Vec<AsociacionMacro>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub huella_conjunto: Option<String>,
 }
 
 impl Cambios {
@@ -125,6 +131,7 @@ pub fn vista_para(jugador: IdJugador, est: &EstadoPartida) -> VistaJugador {
         mapa_visible: visibilidad::mapa_visible(est),
         macros: macros::macros_para(jugador, est),
         asociaciones_macro: macros::asociaciones_para(jugador, est),
+        huella_conjunto: crate::tablero_general::conjuntos::huella(est),
     }
 }
 
@@ -152,6 +159,9 @@ pub fn diferencias(antes: &VistaJugador, despues: &VistaJugador) -> Option<Cambi
     }
     if antes.asociaciones_macro != despues.asociaciones_macro {
         c.asociaciones_macro = Some(despues.asociaciones_macro.clone());
+    }
+    if antes.huella_conjunto != despues.huella_conjunto {
+        c.huella_conjunto = Some(despues.huella_conjunto.clone());
     }
     if antes.mapa_visible != despues.mapa_visible {
         c.mapa_visible_cambiado = true;
@@ -208,6 +218,9 @@ pub fn aplicar(vista: &mut VistaJugador, cambios: &Cambios) {
     }
     if let Some(a) = &cambios.asociaciones_macro {
         vista.asociaciones_macro = a.clone();
+    }
+    if let Some(h) = &cambios.huella_conjunto {
+        vista.huella_conjunto = h.clone();
     }
 }
 

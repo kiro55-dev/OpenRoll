@@ -294,6 +294,9 @@ su pantalla relee. Las peticiones de un jugador se ejecutan **en orden**, una a 
   interpreta el host con sus topes (2000 caracteres, 1000 pasos, 999 dados, 100 objetivos por SPREAD, 20 macros por jugador, 10 por
   ficha) y, con SPREAD, puede afectar a fichas ajenas que no estén ocultas. Una tirada privada (`EXECUTEP`) la ven el host y quien la
   hizo (`vista_para` filtra por `Tiradas.jugador`). Ver docs/macros.md.
+  También en el 18: `VistaJugador.huella_conjunto` (`Cambios.huella_conjunto`), el SHA-256 de las definiciones del conjunto en uso
+  (`conjuntos::huella`, calculado sobre todo, no sobre lo que ve el jugador). Lo lleva la plantilla de ficha que exporta un jugador
+  para que al importar se sepa si es del mismo conjunto.
 - **Modo batalla (protocolo 16).** `Mapa.batalla` (grupos con sus miembros, turno y vuelta) viaja con el mapa, así que llega a los
   jugadores en `VistaJugador.mapas` y `Cambios.mapas` sin mensajes nuevos; nunca lleva instancias ocultas (el saneado las quita en
   cuanto se ocultan). Un jugador pasa el turno con la acción `pasar_turno` (`PasarTurno { idMapa, idGrupo }`, lista blanca): solo si

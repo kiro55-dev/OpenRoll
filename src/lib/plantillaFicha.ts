@@ -104,6 +104,9 @@ export interface DatosPlantilla {
   version: number;
   /** El conjunto de parámetros con el que se hizo (solo para avisar si al importar es otro). */
   conjunto: string;
+  /** Su huella (SHA-256 que calcula Rust, `conjuntos::huella`): con ella se sabe si es el mismo conjunto aunque se haya renombrado, o si
+   *  es otro (o ha cambiado) aunque se llame igual. `null` en una plantilla de antes. */
+  huella: string | null;
   /** La ficha de la que salió (null: en blanco, o de una ficha nueva sin guardar). */
   id_ficha: number | null;
   /** La identidad de este ARCHIVO: un UUID que genera la propia plantilla la primera vez que se guarda (null hasta entonces, o en una
@@ -143,6 +146,7 @@ export const MAX_CODIGO_MACRO = 2000;
 /** Lo que se queda de una plantilla leída: sus datos y, de sus definiciones, solo los nombres (para emparejar por nombre). */
 export interface PlantillaLeida {
   conjunto: string;
+  huella: string | null;
   id_ficha: number | null;
   plantilla_id: string | null;
   ficha: FichaPlantilla | null;
@@ -168,6 +172,7 @@ export function datosDePlantilla(p: {
   grupos: GrupoVariables[];
   variables: DefinicionVariable[];
   conjunto: string;
+  huella?: string | null;
   entidad?: Entidad | null;
   idFicha?: number | null;
   foto?: FotoPlantilla | null;
@@ -180,6 +185,7 @@ export function datosDePlantilla(p: {
     formato: FORMATO_PLANTILLA,
     version: VERSION_PLANTILLA,
     conjunto: p.conjunto,
+    huella: p.huella || null,
     id_ficha: p.idFicha ?? null,
     // Desde una ficha que ya tiene identidad, la lleva; en blanco no: la plantilla se la pone al guardarse por primera vez
     plantilla_id: e?.plantilla_id ?? null,
@@ -317,6 +323,7 @@ export function leerPlantilla(html: string): PlantillaLeida {
 
   return {
     conjunto: typeof d.conjunto === "string" ? d.conjunto.slice(0, MAX_NOMBRE) : "",
+    huella: typeof d.huella === "string" && /^[0-9a-f]{64}$/.test(d.huella) ? d.huella : null,
     id_ficha: idFicha,
     plantilla_id: plantillaId,
     ficha: d.ficha === null || d.ficha === undefined ? null : leerFicha(objeto(d.ficha, "ficha")),
@@ -427,6 +434,15 @@ export function esDeEstaFicha(p: Pick<PlantillaLeida, "plantilla_id" | "id_ficha
 
 const clave = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase();
 
+/**
+ * ¿La plantilla es del conjunto que se usa? Si las dos huellas existen, mandan ellas (mismo conjunto aunque se llame distinto; otro, o
+ * cambiado, aunque se llame igual). Si falta alguna (plantilla de antes de las huellas) se compara el nombre, como antes.
+ */
+export function esMismoConjunto(plantilla: Pick<PlantillaLeida, "conjunto" | "huella">, ctx: { conjunto: string; huella?: string | null }): boolean {
+  if (plantilla.huella && ctx.huella) return plantilla.huella === ctx.huella;
+  return !plantilla.conjunto || !ctx.conjunto || clave(plantilla.conjunto) === clave(ctx.conjunto);
+}
+
 /** La definición que corresponde a un valor de la plantilla: la del mismo id Y nombre; si no, la del mismo nombre; y solo si la
  *  plantilla es del mismo conjunto, la del mismo id aunque se haya renombrado. */
 function emparejar<T extends { id: number }>(defs: T[], nombre: (d: T) => string, id: number, nombrePlantilla: string, mismoConjunto: boolean): T | undefined {
@@ -448,14 +464,18 @@ function emparejar<T extends { id: number }>(defs: T[], nombre: (d: T) => string
 export function aplicarAFicha(
   entidad: Entidad,
   plantilla: PlantillaLeida,
-  ctx: { definiciones: DefinicionParametro[]; variables: DefinicionVariable[]; conjunto: string; puedeUnico?: boolean }
+  ctx: { definiciones: DefinicionParametro[]; variables: DefinicionVariable[]; conjunto: string; huella?: string | null; puedeUnico?: boolean }
 ): { entidad: Entidad; avisos: string[] } {
   const e: Entidad = structuredClone(entidad);
   const avisos: string[] = [];
   const f = plantilla.ficha;
-  const mismoConjunto = !plantilla.conjunto || !ctx.conjunto || clave(plantilla.conjunto) === clave(ctx.conjunto);
+  const mismoConjunto = esMismoConjunto(plantilla, ctx);
   if (!mismoConjunto) {
-    avisos.push(`La plantilla es del conjunto «${plantilla.conjunto}» y la partida usa «${ctx.conjunto}»: solo se ha copiado lo que coincide por nombre.`);
+    avisos.push(
+      clave(plantilla.conjunto) === clave(ctx.conjunto)
+        ? `Los parámetros del conjunto «${ctx.conjunto}» no son los de la plantilla (es de otro conjunto con ese nombre, o ha cambiado): solo se ha copiado lo que coincide por nombre.`
+        : `La plantilla es del conjunto «${plantilla.conjunto}» y la partida usa «${ctx.conjunto}»: solo se ha copiado lo que coincide por nombre.`
+    );
   }
   // La ficha pasa a ser la de este archivo (así se reconoce si vuelve a importarse)
   if (plantilla.plantilla_id) e.plantilla_id = plantilla.plantilla_id;

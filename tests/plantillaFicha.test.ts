@@ -1,7 +1,7 @@
 // La plantilla de ficha (src/lib/plantillaFicha.ts): generarla con los datos dentro, leerla (entrada NO fiable) y pasarla a una ficha.
 import { describe, expect, it } from "vitest";
 import type { DefinicionParametro, DefinicionVariable, Entidad, GrupoVariables } from "$lib/partida.svelte";
-import { aplicarAFicha, datosDePlantilla, esArchivoPlantilla, esDeEstaFicha, fichaDePlantilla, generarPlantilla, leerPlantilla, nombreTxt } from "$lib/plantillaFicha";
+import { aplicarAFicha, datosDePlantilla, esArchivoPlantilla, esDeEstaFicha, esMismoConjunto, fichaDePlantilla, generarPlantilla, leerPlantilla, nombreTxt } from "$lib/plantillaFicha";
 import plantillaHtml from "$lib/plantilla/plantilla.html?raw";
 
 const num = (id: number, clave: string, extra: Partial<DefinicionParametro> = {}): DefinicionParametro => ({
@@ -352,6 +352,37 @@ describe("el conjunto dentro de la plantilla", () => {
     const leida = leerPlantilla(exportarConConjunto(ficha()));
     expect(Object.keys(leida)).not.toContain("definicion_conjunto");
     expect(leida.archivos).toEqual([]);
+  });
+});
+
+describe("la huella del conjunto en la plantilla", () => {
+  const H1 = "1".repeat(64);
+  const H2 = "2".repeat(64);
+  const conHuella = (huella: unknown, nombre = "D&D 5e") =>
+    leerPlantilla(generarPlantilla({ ...datosDePlantilla({ definiciones: PARAMETROS, grupos: GRUPOS, variables: VARIABLES, conjunto: nombre, entidad: ficha(), idFicha: 1 }), huella } as never));
+
+  it("se lee con su forma y se ignora si no la tiene", () => {
+    expect(conHuella(H1).huella).toBe(H1);
+    expect(conHuella("<mala>").huella).toBeNull();
+    expect(leerPlantilla(exportar(ficha())).huella).toBeNull();
+    expect(leerPlantilla(generarPlantilla(datosDePlantilla({ definiciones: PARAMETROS, grupos: GRUPOS, variables: VARIABLES, conjunto: "X", huella: H1 }))).huella).toBe(H1);
+  });
+
+  it("manda la huella y no el nombre; sin huella, el nombre como antes", () => {
+    // Renombrado («D&D 5e (2)») pero con las mismas definiciones: es el suyo y no hay aviso
+    expect(esMismoConjunto(conHuella(H1), { conjunto: "D&D 5e (2)", huella: H1 })).toBe(true);
+    expect(aplicarAFicha(ficha(), conHuella(H1), { ...ctx, conjunto: "D&D 5e (2)", huella: H1 }).avisos).toEqual([]);
+    // Mismo nombre pero otras definiciones: no lo es, y el aviso lo dice
+    expect(esMismoConjunto(conHuella(H1), { conjunto: "D&D 5e", huella: H2 })).toBe(false);
+    expect(aplicarAFicha(ficha(), conHuella(H1), { ...ctx, huella: H2 }).avisos[0]).toMatch(/no son los de la plantilla/);
+    // Sin huella en alguno de los dos lados (plantilla de antes): por el nombre
+    expect(esMismoConjunto(conHuella(null), { conjunto: "D&D 5e (2)", huella: H1 })).toBe(false);
+    expect(esMismoConjunto(conHuella(null), { conjunto: "D&D 5e", huella: H1 })).toBe(true);
+    expect(esMismoConjunto(conHuella(H1), { conjunto: "D&D 5e (2)" })).toBe(false);
+  });
+
+  it("el JavaScript de la plantilla conserva la huella al guardar", () => {
+    expect(plantillaHtml).toContain("huella: DATOS.huella || null");
   });
 });
 

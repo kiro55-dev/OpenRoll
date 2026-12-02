@@ -26,7 +26,7 @@ import {
 import { importarImagen, urlDeImagen } from "$lib/imagenes";
 import { cargarImagen, encuadreCentrado, miniaturaWebp, type Encuadre } from "$lib/recorteFoto";
 import { aplicarAFicha, MAX_ARCHIVOS_TEXTO, type ArchivoPlantilla, type PlantillaLeida } from "$lib/plantillaFicha";
-import { conjuntoActual, importarFotoPlantilla } from "$lib/plantillaIo";
+import { conjuntoActual, huellaConjuntoActual, importarFotoPlantilla } from "$lib/plantillaIo";
 import { macros } from "$lib/macros.svelte";
 import type { MacroPlantilla } from "$lib/plantillaFicha";
 
@@ -507,10 +507,12 @@ export class EditorFicha {
   #relojImportado: ReturnType<typeof setTimeout> | null = null;
 
   async aplicarPlantilla(plantilla: PlantillaLeida) {
+    const huella = await huellaConjuntoActual();
     const { entidad, avisos } = aplicarAFicha($state.snapshot(this.entidad) as Entidad, plantilla, {
       definiciones: this.definiciones,
       variables: this.variables,
       conjunto: conjuntoActual(),
+      huella,
       puedeUnico: !esJugador // si una ficha es única lo decide el host: un jugador no lo cambia con una plantilla
     });
     const e = this.entidad;

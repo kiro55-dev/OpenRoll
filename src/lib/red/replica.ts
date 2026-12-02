@@ -17,7 +17,8 @@ export const vistaVacia = (): VistaJugador => ({
   historial_tiradas: [],
   mapa_visible: null,
   macros: [],
-  asociaciones_macro: []
+  asociaciones_macro: [],
+  huella_conjunto: ""
 });
 
 function poner<T>(lista: readonly T[], nuevas: readonly T[] = [], quitadas: readonly number[] = [], id: (x: T) => number): T[] {
@@ -42,7 +43,8 @@ export function aplicarCambios(vista: VistaJugador, c: Cambios): VistaJugador {
     historial_tiradas: c.historial_tiradas ?? vista.historial_tiradas,
     mapa_visible: c.mapa_visible_cambiado ? (c.mapa_visible ?? null) : (vista.mapa_visible ?? null),
     macros: c.macros ?? vista.macros ?? [],
-    asociaciones_macro: c.asociaciones_macro ?? vista.asociaciones_macro ?? []
+    asociaciones_macro: c.asociaciones_macro ?? vista.asociaciones_macro ?? [],
+    huella_conjunto: c.huella_conjunto ?? vista.huella_conjunto ?? ""
   };
 }
 
@@ -161,6 +163,8 @@ export function responder(cmd: string, args: Record<string, unknown>, vista: Vis
       return copia(vista.macros ?? []);
     case "obtener_asociaciones_macro":
       return copia(vista.asociaciones_macro ?? []);
+    case "obtener_huella_conjunto":
+      return vista.huella_conjunto ?? "";
     case "obtener_historial_personal":
       return [...personales];
     case "obtener_partidas":

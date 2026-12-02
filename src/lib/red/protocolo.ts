@@ -53,6 +53,8 @@ export interface VistaJugador {
   macros?: Macro[];
   /** Las macros asociadas a sus fichas e instancias. */
   asociaciones_macro?: AsociacionMacro[];
+  /** La huella del conjunto de parámetros en uso (la calcula el host; va en la plantilla que exporta el jugador). */
+  huella_conjunto?: string;
 }
 
 /** `red::vista::Cambios`: lo que no aparece, sigue igual. */
@@ -74,6 +76,7 @@ export interface Cambios {
   mapa_visible?: number | null;
   macros?: Macro[];
   asociaciones_macro?: AsociacionMacro[];
+  huella_conjunto?: string;
 }
 
 export type MensajeCliente =

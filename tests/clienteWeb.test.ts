@@ -134,6 +134,10 @@ describe("réplica: aplicar los cambios del host", () => {
     expect(partesCambiadas({ historial_tiradas: [] })).toEqual({ ...nada, tiradas: true });
     expect(partesCambiadas({ mapa_visible_cambiado: true, mapa_visible: 3 })).toEqual({ ...nada, mapas: true });
     expect(partesCambiadas({ asociaciones_macro: [] })).toEqual({ ...nada, macros: true });
+    // La huella del conjunto llega por la vista y se contesta como cualquier lectura
+    const h = "a".repeat(64);
+    expect(responder("obtener_huella_conjunto", {}, aplicarCambios(vistaVacia(), { huella_conjunto: h }))).toBe(h);
+    expect(responder("obtener_huella_conjunto", {}, vistaVacia())).toBe("");
   });
 
   it("las macros llegan enteras cuando cambian y se leen de la réplica", () => {

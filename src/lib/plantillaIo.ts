@@ -12,6 +12,15 @@ import { encuadreCentrado } from "$lib/recorteFoto";
 import { MIME_FOTO, datosDePlantilla, generarPlantilla, leerPlantilla, type ArchivoPlantilla, type FotoPlantilla, type PlantillaLeida } from "$lib/plantillaFicha";
 import { macros } from "$lib/macros.svelte";
 
+/** La huella del conjunto en uso (la calcula Rust; un jugador la recibe en su vista). `null` si no se pudo leer. */
+export async function huellaConjuntoActual(): Promise<string | null> {
+  try {
+    return (await invoke<string>("obtener_huella_conjunto")) || null;
+  } catch {
+    return null;
+  }
+}
+
 /** El nombre del conjunto de parámetros en uso (un jugador no lo sabe: los conjuntos son del host). */
 export function conjuntoActual(): string {
   if (esJugador) return "";
@@ -59,6 +68,7 @@ export async function exportarPlantilla(entidad: Entidad | null, idFicha: number
     grupos: partida.gruposVariables,
     variables: partida.definicionesVariables,
     conjunto: conjuntoActual(),
+    huella: await huellaConjuntoActual(),
     entidad,
     idFicha,
     foto: entidad ? await fotoDe(entidad) : null,

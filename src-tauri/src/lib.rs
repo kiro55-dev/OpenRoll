@@ -175,6 +175,7 @@ pub fn run() {
             crear_conjunto_vacio,
             usar_conjunto,
             obtener_escala_resultado,
+            tablero_general::conjuntos::obtener_huella_conjunto,
             obtener_listas_rangos,
             crear_lista_rangos,
             modificar_lista_rangos,

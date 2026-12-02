@@ -47,6 +47,24 @@ pub struct Integrado {
     pub contenido: ConjuntoParametros,
 }
 
+/// La huella del conjunto que se usa: un SHA-256 (hex, 64 caracteres) de lo que hace que las ids y los nombres de una ficha signifiquen
+/// lo mismo: parámetros, grupos y variables (con sus fórmulas y rangos), listas de rangos y escala de resultados. NO entran el nombre ni
+/// la descripción del conjunto, ni los .txt ni las macros. Dos conjuntos con la misma huella son intercambiables para una ficha: la
+/// plantilla la lleva y al importar se compara (renombrar un conjunto no la cambia; tocar un parámetro, sí). Se calcula siempre en Rust
+/// sobre lo completo (un jugador no ve todos los parámetros) y le llega ya hecha.
+pub fn huella(est: &EstadoPartida) -> String {
+    use sha2::{Digest, Sha256};
+    let datos = serde_json::to_vec(&(
+        &est.definiciones_parametros,
+        &est.grupos_variables,
+        &est.definiciones_variables,
+        &est.listas_rangos,
+        &est.escala_resultado,
+    ))
+    .expect("las definiciones se pueden serializar");
+    hex::encode(Sha256::digest(datos))
+}
+
 /// El conjunto «Genérico»: lo que nace en una partida nueva (vida, armadura, velocidad y rango de arma, sin variables).
 fn generico() -> ConjuntoParametros {
     ConjuntoParametros {
@@ -575,6 +593,12 @@ pub fn resumen(est: &EstadoPartida) -> ListaConjuntos {
 // ------------------------------------------------------------------
 // Comandos (solo el host)
 // ------------------------------------------------------------------
+
+/// La huella del conjunto en uso (ver `huella`). Un jugador la lee de su vista (`replica.ts`).
+#[tauri::command]
+pub fn obtener_huella_conjunto(state: State<'_, AppState>) -> String {
+    huella(&state.lock())
+}
 
 #[tauri::command]
 pub fn obtener_conjuntos_parametros(state: State<'_, AppState>) -> ListaConjuntos {
@@ -1263,6 +1287,33 @@ mod tests {
         vieja.ajustar_a_definiciones();
         assert_eq!(vieja.listas_rangos.len(), 1, "las dos tenían los mismos rangos: una sola lista");
         assert!(vieja.definiciones_variables[1..].iter().all(|d| d.rangos == Some(vieja.listas_rangos[0].id) && d.opciones == dos));
+    }
+
+    #[test]
+    fn la_huella_depende_de_las_definiciones_y_no_del_nombre() {
+        let state = estado_en_a("huella_conjuntos");
+        let dnd = anadir_conjunto_de_serie_en("dnd5e", &state).unwrap();
+        usar_conjunto_en(dnd, &state).unwrap();
+        let h = huella(&state.lock());
+        assert_eq!(h.len(), 64);
+        assert!(h.chars().all(|c| c.is_ascii_hexdigit()));
+        // Renombrar el conjunto o cambiar sus .txt no la cambia
+        renombrar_conjunto_en(dnd, "Otro nombre".into(), &state).unwrap();
+        state.lock().archivos_texto_defecto.clear();
+        assert_eq!(huella(&state.lock()), h);
+        // El mismo conjunto importado de una plantilla (se llama «(2)») da la misma huella al usarlo
+        let original = state.lock().contenido_de(dnd).unwrap();
+        let archivo = state.raiz.join("dnd.html");
+        std::fs::write(&archivo, plantilla_con(&original)).unwrap();
+        let copia = importar_conjunto_en(archivo.to_str().unwrap(), &state).unwrap();
+        usar_conjunto_en(copia, &state).unwrap();
+        assert_eq!(huella(&state.lock()), h);
+        // Tocar un parámetro, una variable o la escala sí la cambia
+        state.lock().definiciones_parametros[0].clave.push('x');
+        let h2 = huella(&state.lock());
+        assert_ne!(h2, h);
+        state.lock().escala_resultado = None;
+        assert_ne!(huella(&state.lock()), h2);
     }
 
     #[test]
