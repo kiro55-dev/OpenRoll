@@ -71,6 +71,7 @@ function crearBackend() {
         }
         case "obtener_definiciones_variables": return clon(b.variables);
         case "obtener_grupos_variables": return [{ id: 1, nombre: "Variables", tipo: "Base" }];
+        case "obtener_restriccion_jugadores": return "Ninguna";
         case "obtener_conjuntos_parametros": return clon(b.conjuntos);
         case "obtener_escala_resultado": return clon(b.escala);
         case "obtener_listas_rangos": return clon(b.listasRangos);

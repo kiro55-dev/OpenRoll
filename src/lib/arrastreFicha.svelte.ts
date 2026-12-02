@@ -206,6 +206,15 @@ class ArrastreFicha {
   preparar(e: PointerEvent, pedido: OrigenArrastre, alClic?: () => void, agarre: ArrastreEnCurso["agarre"] = null) {
     const oculto = e.button === 2 && !esJugador && ("entidad" in pedido || "entidades" in pedido);
     if ((e.button !== 0 && !oculto) || this.actual) return;
+    // El host quitó a los jugadores las acciones visuales: nada se arrastra, pero un clic sigue siendo un clic
+    if (!partida.puedeAccionVisual) {
+      const alSoltar = () => {
+        window.removeEventListener("pointerup", alSoltar);
+        alClic?.();
+      };
+      window.addEventListener("pointerup", alSoltar);
+      return;
+    }
     let origen = pedido;
     if (esJugador && "instancia" in pedido) {
       if (!partida.controla(pedido.instancia)) {

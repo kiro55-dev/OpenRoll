@@ -78,6 +78,8 @@ pub enum DeltaPartida {
     ConjuntoRenombrado { id: u16, nombre: String },
     /// Se borra un conjunto guardado (nunca el activo).
     ConjuntoBorrado(u16),
+    /// El host cambia lo que pueden hacer los jugadores (señalar, o todo lo visual): ver `jugadores::RestriccionJugadores`.
+    RestriccionJugadoresCambiada(crate::tablero_general::jugadores::RestriccionJugadores),
     /// Nuevo orden de las variables (ids). Las fichas lo siguen.
     VariablesReordenadas(Vec<u16>),
     /// Se crea o cambia una lista de rangos (ya validada): las variables que la usan reciben sus opciones.
@@ -208,6 +210,9 @@ pub struct EstadoPartida {
     /// Qué mapa tiene abierto el host (lo ven los jugadores). Efímero: no se guarda ni va al log, como el foco.
     #[serde(skip)]
     pub mapa_del_host: MapaDelHost,
+    /// Lo que el host ha quitado a los jugadores (señalar, o todo lo visual). Se guarda con la partida: al volver a abrirla sigue igual.
+    #[serde(default)]
+    pub restriccion_jugadores: crate::tablero_general::jugadores::RestriccionJugadores,
     /// Hay una macro ejecutándose: lo que ella cambia no vuelve a disparar las de turno (ver `partida::registrar`). Efímero.
     #[serde(skip)]
     pub macros_en_curso: bool,
@@ -286,6 +291,7 @@ impl Default for EstadoPartida {
             macros: Vec::new(),
             asociaciones_macro: Vec::new(),
             mapa_del_host: MapaDelHost::default(),
+            restriccion_jugadores: Default::default(),
             macros_en_curso: false,
         }
     }
@@ -581,6 +587,7 @@ impl EstadoPartida {
                     c.contenido.nombre = nombre.clone();
                 }
             }
+            DeltaPartida::RestriccionJugadoresCambiada(r) => self.restriccion_jugadores = *r,
             DeltaPartida::ConjuntoBorrado(id) => {
                 if *id != self.conjunto_activo {
                     self.conjuntos_parametros.retain(|c| c.id != *id);

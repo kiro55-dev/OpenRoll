@@ -13,6 +13,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::tablero_general::estado::EstadoPartida;
+use crate::tablero_general::jugadores::RestriccionJugadores;
 use crate::tablero_general::macros;
 use crate::tablero_general::modelos::{
     AsociacionMacro, DefinicionParametro, DefinicionVariable, Entidad, GrupoVariables, IdJugador, Instancia, Macro, Mapa, Tiradas, Zona, ID_HOST,
@@ -54,6 +55,9 @@ pub struct VistaJugador {
     /// el jugador la lleva para que al importar se sepa si es del mismo conjunto.
     #[serde(default)]
     pub huella_conjunto: String,
+    /// Lo que el host les ha quitado (señalar o todo lo visual): la pantalla del jugador esconde esas acciones.
+    #[serde(default)]
+    pub restriccion: RestriccionJugadores,
 }
 
 /// Lo que cambió en la vista de un jugador. Lo que no aparece, sigue igual.
@@ -100,6 +104,8 @@ pub struct Cambios {
     pub asociaciones_macro: Option<Vec<AsociacionMacro>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub huella_conjunto: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restriccion: Option<RestriccionJugadores>,
 }
 
 impl Cambios {
@@ -132,6 +138,7 @@ pub fn vista_para(jugador: IdJugador, est: &EstadoPartida) -> VistaJugador {
         macros: macros::macros_para(jugador, est),
         asociaciones_macro: macros::asociaciones_para(jugador, est),
         huella_conjunto: crate::tablero_general::conjuntos::huella(est),
+        restriccion: est.restriccion_jugadores,
     }
 }
 
@@ -162,6 +169,9 @@ pub fn diferencias(antes: &VistaJugador, despues: &VistaJugador) -> Option<Cambi
     }
     if antes.huella_conjunto != despues.huella_conjunto {
         c.huella_conjunto = Some(despues.huella_conjunto.clone());
+    }
+    if antes.restriccion != despues.restriccion {
+        c.restriccion = Some(despues.restriccion);
     }
     if antes.mapa_visible != despues.mapa_visible {
         c.mapa_visible_cambiado = true;
@@ -221,6 +231,9 @@ pub fn aplicar(vista: &mut VistaJugador, cambios: &Cambios) {
     }
     if let Some(h) = &cambios.huella_conjunto {
         vista.huella_conjunto = h.clone();
+    }
+    if let Some(r) = cambios.restriccion {
+        vista.restriccion = r;
     }
 }
 

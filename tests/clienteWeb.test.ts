@@ -134,6 +134,11 @@ describe("réplica: aplicar los cambios del host", () => {
     expect(partesCambiadas({ historial_tiradas: [] })).toEqual({ ...nada, tiradas: true });
     expect(partesCambiadas({ mapa_visible_cambiado: true, mapa_visible: 3 })).toEqual({ ...nada, mapas: true });
     expect(partesCambiadas({ asociaciones_macro: [] })).toEqual({ ...nada, macros: true });
+    // Lo que el host quita a los jugadores llega por la vista y hace releer
+    expect(responder("obtener_restriccion_jugadores", {}, vistaVacia())).toBe("Ninguna");
+    const sinSenalar = aplicarCambios(vistaVacia(), { restriccion: "Senalar" });
+    expect(responder("obtener_restriccion_jugadores", {}, sinSenalar)).toBe("Senalar");
+    expect(partesCambiadas({ restriccion: "Visual" }).definiciones).toBe(true);
     // La huella del conjunto llega por la vista y se contesta como cualquier lectura
     const h = "a".repeat(64);
     expect(responder("obtener_huella_conjunto", {}, aplicarCambios(vistaVacia(), { huella_conjunto: h }))).toBe(h);

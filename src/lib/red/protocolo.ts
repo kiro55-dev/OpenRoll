@@ -3,7 +3,7 @@
 // Espejo a mano de src-tauri/src/red/protocolo.rs y red/vista.rs. Si cambia algo allí, cámbialo aquí y
 // sube VERSION_PROTOCOLO en los dos lados (y publica la página a la vez que la app).
 import type { AvisoTablero } from "$lib/avisosTablero";
-import type { AsociacionMacro, DefinicionParametro, DefinicionVariable, GrupoVariables, Entidad, Instancia, Macro, Mapa, Zona } from "$lib/partida.svelte";
+import type { RestriccionJugadores, AsociacionMacro, DefinicionParametro, DefinicionVariable, GrupoVariables, Entidad, Instancia, Macro, Mapa, Zona } from "$lib/partida.svelte";
 
 /** 11: variables de las fichas (`definiciones_variables`, `Entidad.variables`, `idInstancia` en `tirar_dado`).
  *  12: `Entidad.pasos_valor` y la acción `poner_paso_valor` (el paso de los botones − / +, por ficha).
@@ -55,6 +55,8 @@ export interface VistaJugador {
   asociaciones_macro?: AsociacionMacro[];
   /** La huella del conjunto de parámetros en uso (la calcula el host; va en la plantilla que exporta el jugador). */
   huella_conjunto?: string;
+  /** Lo que el host les ha quitado: señalar (`Senalar`) o también todo lo visual (`Visual`). */
+  restriccion?: RestriccionJugadores;
 }
 
 /** `red::vista::Cambios`: lo que no aparece, sigue igual. */
@@ -77,6 +79,7 @@ export interface Cambios {
   macros?: Macro[];
   asociaciones_macro?: AsociacionMacro[];
   huella_conjunto?: string;
+  restriccion?: RestriccionJugadores;
 }
 
 export type MensajeCliente =

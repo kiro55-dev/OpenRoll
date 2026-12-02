@@ -174,6 +174,12 @@ export interface GrupoVariables {
   tipo: TipoGrupoVariables;
 }
 
+/**
+ * Lo que el host ha quitado a los jugadores desde la ventana de la sala (`RestriccionJugadores` en Rust): `Senalar` = sin ping ni flecha;
+ * `Visual` = además sin mover, girar, espejar, quitar ni poner fichas. Nunca afecta al host.
+ */
+export type RestriccionJugadores = "Ninguna" | "Senalar" | "Visual";
+
 /** Un conjunto de parámetros guardado en la partida, en resumen (`ResumenConjunto` en Rust). */
 export interface ResumenConjunto {
   id: number;
@@ -733,13 +739,34 @@ class Partida {
   // Parámetros de la partida (comunes a todas las fichas)
   // ------------------------------------------------------------------
 
+  /** Lo que el host ha quitado a los jugadores (ver `RestriccionJugadores`). El host la pone desde la ventana de la sala; el jugador la recibe. */
+  restriccion = $state<RestriccionJugadores>("Ninguna");
+
+  /** ¿Puede esta pantalla hacer ping y flecha? Al host nada se lo quita. El host lo vuelve a comprobar con cada aviso. */
+  get puedeSenalar(): boolean {
+    return !esJugador || this.restriccion === "Ninguna";
+  }
+
+  /** ¿Puede esta pantalla mover, girar, espejar, quitar o poner fichas en el tablero? Al host nada se lo quita. */
+  get puedeAccionVisual(): boolean {
+    return !esJugador || this.restriccion !== "Visual";
+  }
+
+  /** El host cambia lo que pueden hacer los jugadores (efímero: no se guarda con la partida). */
+  async ponerRestriccion(restriccion: RestriccionJugadores) {
+    await invoke("poner_restriccion_jugadores", { restriccion });
+    this.restriccion = restriccion;
+  }
+
   /** Los parámetros y las variables (con sus grupos) de la partida. */
   async recargarDefiniciones() {
-    const [definiciones, variables, grupos] = await Promise.all([
+    const [definiciones, variables, grupos, restriccion] = await Promise.all([
       invoke<DefinicionParametro[]>("obtener_definiciones_parametros"),
       invoke<DefinicionVariable[]>("obtener_definiciones_variables"),
-      invoke<GrupoVariables[]>("obtener_grupos_variables")
+      invoke<GrupoVariables[]>("obtener_grupos_variables"),
+      invoke<RestriccionJugadores>("obtener_restriccion_jugadores")
     ]);
+    this.restriccion = restriccion === "Senalar" || restriccion === "Visual" ? restriccion : "Ninguna";
     this.definiciones = definiciones;
     this.definicionesVariables = variables ?? [];
     this.gruposVariables = grupos ?? [];
@@ -1323,11 +1350,13 @@ class Partida {
 
   /** Gira la ficha un cuarto de vuelta en el sentido del reloj (Rust la mete en el mapa si no cabe). */
   async rotarInstancia(idInstancia: number) {
+    if (!this.puedeAccionVisual) return;
     await this.#cambiarInstancias("rotar_instancia", { idInstancia });
   }
 
   /** Pone o quita el espejo de la imagen de la ficha (Ctrl + clic derecho en el tablero). */
   async espejarInstancia(idInstancia: number) {
+    if (!this.puedeAccionVisual) return;
     // Se ve al momento; Rust lo confirma al releer
     this.instancias = this.instancias.map((i) => (i.id_instancia === idInstancia ? { ...i, espejo: !i.espejo } : i));
     await this.#cambiarInstancias("espejar_instancia", { idInstancia });
@@ -1346,6 +1375,7 @@ class Partida {
    * seleccionada; en el tablero no (así no se dibujan sus formas al soltarla).
    */
   async instanciar(idEntidad: number, destino: Destino | null, oculto = false) {
+    if (!this.puedeAccionVisual) return;
     const instancia = await this.#cambiarInstancias<Instancia>("instanciar_entidad", { idEntidad, destino, oculto });
     if (instancia && destino === null) this.seleccionarInstancia(instancia);
   }
@@ -1356,6 +1386,7 @@ class Partida {
    * Como con una sola: en «Fichas activas» quedan todas con el foco; en el tablero, ninguna.
    */
   async instanciarVarias(idsEntidades: number[], destino: Destino | null, oculto = false) {
+    if (!this.puedeAccionVisual) return;
     const creadas = await this.#cambiarInstancias<Instancia[]>("instanciar_entidades", { ids: idsEntidades, destino, oculto });
     if (creadas?.length && destino === null) this.#cambiarFoco(creadas.map((i) => i.id_instancia));
   }
@@ -1403,6 +1434,7 @@ class Partida {
 
   /** Pone una instancia en otra casilla (la casilla final la encaja Rust). */
   async moverInstancia(idInstancia: number, destino: Destino) {
+    if (!this.puedeAccionVisual) return;
     const rejilla = this.#rejillaDelMapa(destino.id_mapa);
     const inst = this.instancias.find((i) => i.id_instancia === idInstancia);
     if (rejilla && inst) {
@@ -1416,6 +1448,7 @@ class Partida {
    * (las seleccionadas que se arrastran a la vez). Rust las recorta en el borde del mapa.
    */
   async moverInstancias(ids: number[], idMapa: number, dx: number, dy: number) {
+    if (!this.puedeAccionVisual) return;
     const rejilla = this.#rejillaDelMapa(idMapa);
     const grupo = ids.flatMap((id) => {
       const i = this.instancias.find((x) => x.id_instancia === id);
@@ -1475,6 +1508,7 @@ class Partida {
 
   /** Deja de estar activa. */
   async borrarInstancia(idInstancia: number) {
+    if (!this.puedeAccionVisual) return;
     // Lo pendiente de una ficha que desaparece ya no hace falta
     for (const clave of Object.keys(this.valoresPendientes)) {
       if (clave.startsWith(`${idInstancia}:`)) delete this.valoresPendientes[clave];

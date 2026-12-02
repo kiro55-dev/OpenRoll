@@ -293,6 +293,8 @@
       e.preventDefault();
       const salida = casillaPulsada;
       if (!salida) return; // se empieza a medir solo desde dentro del mapa
+      // Sin señalar (lo quita el host a los jugadores) no hay flecha; sobre una ficha sigue valiendo el clic derecho para girarla
+      if (!partida.puedeSenalar && !ficha) return;
       midiendo = true;
       if (ficha) {
         // Sobre una ficha aún no se marca nada: puede ser un giro
@@ -326,6 +328,7 @@
       return;
     }
     if (midiendo) {
+      if (!partida.puedeSenalar) return;
       const p = puntoDelMapa(e);
       const aqui = casillaMasCercana(casillas, p.x, p.y);
       if (recorrido.length === 0) {
@@ -379,7 +382,7 @@
       if (d && recorrido.length === 0 && Math.hypot(e.clientX - d.x, e.clientY - d.y) <= MOVIMIENTO_MAX_CLIC_PX) {
         const instancia = partida.instancias.find((i) => i.id_instancia === d.idInstancia);
         // El jugador solo gira y espeja las suyas (el host lo vuelve a comprobar)
-        if (instancia && partida.controla(instancia)) {
+        if (instancia && partida.controla(instancia) && partida.puedeAccionVisual) {
           void (d.espejo ? partida.espejarInstancia(d.idInstancia) : partida.rotarInstancia(d.idInstancia));
         }
       }
@@ -390,7 +393,7 @@
     if (pulsacionCentral && e.button === 1) {
       const p = puntoDelMapa(e);
       const casilla = casillaEn(casillas, p.x, p.y);
-      if (casilla) {
+      if (casilla && partida.puedeSenalar) {
         lanzarPing(casilla, ajustesVista.colorFlecha);
         if (idMapa() !== null) enviarAviso(avisoPing(idMapa(), casilla, ajustesVista.colorFlecha));
       }

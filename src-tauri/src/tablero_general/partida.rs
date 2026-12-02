@@ -1158,6 +1158,21 @@ pub fn abrir_mapa_en(id: Option<u16>, state: &AppState) {
     state.red.tras_cambio(&est);
 }
 
+/// Lo que el host quita a los jugadores (ver `jugadores::RestriccionJugadores`). Se guarda con la partida (un delta, sin cambio no hay
+/// delta). Los jugadores lo reciben en su vista y el host lo vuelve a comprobar en cada petición.
+#[tauri::command]
+pub fn poner_restriccion_jugadores(restriccion: crate::tablero_general::jugadores::RestriccionJugadores, state: State<'_, AppState>) {
+    let mut est = state.lock();
+    if est.restriccion_jugadores != restriccion {
+        registrar(&mut est, &state.almacen, DeltaPartida::RestriccionJugadoresCambiada(restriccion));
+    }
+}
+
+#[tauri::command]
+pub fn obtener_restriccion_jugadores(state: State<'_, AppState>) -> crate::tablero_general::jugadores::RestriccionJugadores {
+    state.lock().restriccion_jugadores
+}
+
 /// La casilla de un mapa: lo ven (o dejan de ver) los jugadores de la sala, al instante. Es independiente
 /// del mapa que tenga abierto el host, así puede preparar otros sin que se vean.
 #[tauri::command]

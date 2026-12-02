@@ -312,6 +312,28 @@
       <span class="nota">Marca la casilla de arriba a la derecha de cada mapa para compartirlo (y desmárcala para dejar de hacerlo). Puedes abrir y preparar otros mapas: solo ven los marcados.</span>
     </div>
 
+    <!-- Qué pueden hacer los jugadores en el tablero. Se excluyen: el segundo incluye lo del primero -->
+    <div class="seccion">
+      <span class="etiqueta">Lo que pueden hacer los jugadores</span>
+      <label class="check-restriccion">
+        <input
+          type="checkbox"
+          checked={partida.restriccion === "Senalar"}
+          onchange={(e) => void partida.ponerRestriccion(e.currentTarget.checked ? "Senalar" : "Ninguna")}
+        />
+        <span title={ayuda("Los jugadores no pueden hacer ping (clic central) ni dibujar la flecha (arrastrar con el botón derecho)")}>Deshabilitar señalar</span>
+      </label>
+      <label class="check-restriccion">
+        <input
+          type="checkbox"
+          checked={partida.restriccion === "Visual"}
+          onchange={(e) => void partida.ponerRestriccion(e.currentTarget.checked ? "Visual" : "Ninguna")}
+        />
+        <span title={ayuda("Los jugadores no pueden mover, girar, espejar, quitar ni poner fichas en el tablero, ni señalar. Siguen pudiendo editar sus fichas y tirar dados")}>Deshabilitar cualquier acción visual</span>
+      </label>
+      <span class="nota">Se excluyen: la segunda incluye lo de la primera (ping y flecha). Se guarda con la partida.</span>
+    </div>
+
     <!-- Jugadores -->
     <div class="seccion">
       <span class="etiqueta">Jugadores de esta partida · arrastra uno sobre una ficha para dársela</span>
@@ -394,6 +416,7 @@
   .fila { display: flex; align-items: center; gap: 6px; }
   .etiqueta { color: #a1a1aa; font-size: 10px; }
   .nota { color: #71717a; font-size: 10px; }
+  .check-restriccion { display: flex; align-items: center; gap: 6px; cursor: pointer; color: #e4e4e7; }
 
   .estado { flex: 1; font-weight: bold; }
   .estado.cerrada { color: #71717a; }

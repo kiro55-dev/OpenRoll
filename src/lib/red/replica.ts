@@ -18,7 +18,8 @@ export const vistaVacia = (): VistaJugador => ({
   mapa_visible: null,
   macros: [],
   asociaciones_macro: [],
-  huella_conjunto: ""
+  huella_conjunto: "",
+  restriccion: "Ninguna"
 });
 
 function poner<T>(lista: readonly T[], nuevas: readonly T[] = [], quitadas: readonly number[] = [], id: (x: T) => number): T[] {
@@ -44,7 +45,8 @@ export function aplicarCambios(vista: VistaJugador, c: Cambios): VistaJugador {
     mapa_visible: c.mapa_visible_cambiado ? (c.mapa_visible ?? null) : (vista.mapa_visible ?? null),
     macros: c.macros ?? vista.macros ?? [],
     asociaciones_macro: c.asociaciones_macro ?? vista.asociaciones_macro ?? [],
-    huella_conjunto: c.huella_conjunto ?? vista.huella_conjunto ?? ""
+    huella_conjunto: c.huella_conjunto ?? vista.huella_conjunto ?? "",
+    restriccion: c.restriccion ?? vista.restriccion ?? "Ninguna"
   };
 }
 
@@ -65,7 +67,7 @@ export function partesCambiadas(c: Cambios): PartesCambiadas {
     zonas: algo(c.zonas, c.zonas_quitadas),
     mapas: algo(c.mapas, c.mapas_quitados) || !!c.mapa_visible_cambiado,
     entidades: algo(c.instancias, c.instancias_quitadas) || algo(c.entidades, c.entidades_quitadas),
-    definiciones: c.definiciones !== undefined || c.definiciones_variables !== undefined || c.grupos_variables !== undefined,
+    definiciones: c.definiciones !== undefined || c.definiciones_variables !== undefined || c.grupos_variables !== undefined || c.restriccion !== undefined,
     tiradas: c.historial_tiradas !== undefined,
     macros: c.macros !== undefined || c.asociaciones_macro !== undefined
   };
@@ -164,6 +166,8 @@ export function responder(cmd: string, args: Record<string, unknown>, vista: Vis
       return copia(vista.macros ?? []);
     case "obtener_asociaciones_macro":
       return copia(vista.asociaciones_macro ?? []);
+    case "obtener_restriccion_jugadores":
+      return vista.restriccion ?? "Ninguna";
     case "obtener_huella_conjunto":
       return vista.huella_conjunto ?? "";
     case "obtener_historial_personal":

@@ -11,9 +11,36 @@
 // Como en instancias.rs, nada aquí cambia el estado: `registrar` devuelve el delta ya resuelto.
 #![allow(dead_code)] // FUTURA RED: lo usarán los comandos que lleguen de otros jugadores
 
+use serde::{Deserialize, Serialize};
+
 use crate::tablero_general::cambios_entidad::CambioEntidad;
 use crate::tablero_general::estado::{DeltaPartida, EstadoPartida};
 use crate::tablero_general::modelos::*;
+
+/// Qué le quita el host a los jugadores desde la ventana de la sala. Los dos niveles se excluyen: «Visual» incluye lo de «Señalar».
+/// Se guarda con la partida (`EstadoPartida.restriccion_jugadores`, delta `RestriccionJugadoresCambiada`). Lo mira `peticiones::permitida_con` y lo reciben los jugadores en su
+/// vista para esconder lo que no pueden hacer.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RestriccionJugadores {
+    /// Pueden todo lo de siempre.
+    #[default]
+    Ninguna,
+    /// Sin señalar: ni ping ni flecha.
+    Senalar,
+    /// Sin acciones visuales: ni mover, girar, espejar, quitar o poner fichas en el tablero, y tampoco señalar.
+    Visual,
+}
+
+impl RestriccionJugadores {
+    /// ¿Sin ping ni flecha?
+    pub fn impide_senalar(self) -> bool {
+        self != Self::Ninguna
+    }
+    /// ¿Sin mover, girar, espejar, quitar ni poner fichas?
+    pub fn impide_visual(self) -> bool {
+        self == Self::Visual
+    }
+}
 
 pub const MAX_NOMBRE_JUGADOR: usize = 30;
 
@@ -140,6 +167,21 @@ pub fn validar_propietarios(est: &EstadoPartida, propietarios: &[IdJugador]) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn la_restriccion_de_los_jugadores_se_guarda_con_la_partida_y_una_vieja_no_la_trae() {
+        let mut e = EstadoPartida::default();
+        assert_eq!(e.restriccion_jugadores, RestriccionJugadores::Ninguna);
+        e.aplicar_delta(&DeltaPartida::RestriccionJugadoresCambiada(RestriccionJugadores::Visual));
+        // Pasa por el snapshot: al volver a abrir la partida sigue igual
+        let vuelta: EstadoPartida = serde_json::from_str(&serde_json::to_string(&e).unwrap()).unwrap();
+        assert_eq!(vuelta.restriccion_jugadores, RestriccionJugadores::Visual);
+        // Una partida guardada antes de existir no la trae: nadie pierde nada
+        let mut json: serde_json::Value = serde_json::to_value(&e).unwrap();
+        json.as_object_mut().unwrap().remove("restriccion_jugadores");
+        let vieja: EstadoPartida = serde_json::from_value(json).unwrap();
+        assert_eq!(vieja.restriccion_jugadores, RestriccionJugadores::Ninguna);
+    }
 
     fn ficha(id: u16, propietarios: Vec<IdJugador>) -> Entidad {
         Entidad {

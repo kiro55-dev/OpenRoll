@@ -226,11 +226,37 @@ pub fn permitida(est: &EstadoPartida, jugador: IdJugador, p: &Peticion, subidas:
     permitida_con(est, jugador, p, subidas, &HashSet::new())
 }
 
+/// Lo que el host ha quitado a los jugadores (`RestriccionJugadores`): señalar (ping y flecha) y, en el nivel más alto, también mover, girar,
+/// espejar, quitar y poner fichas en el tablero (con su arrastre en vivo). Quitar la flecha que ya se dibujó y soltar un arrastre se dejan.
+fn restriccion_permite(r: crate::tablero_general::jugadores::RestriccionJugadores, p: &Peticion) -> Result<(), String> {
+    let visual = matches!(
+        p,
+        Peticion::MoverInstancia { .. }
+            | Peticion::MoverInstancias { .. }
+            | Peticion::RotarInstancia { .. }
+            | Peticion::EspejarInstancia { .. }
+            | Peticion::BorrarInstancia { .. }
+            | Peticion::InstanciarEntidad { .. }
+            | Peticion::InstanciarEntidades { .. }
+    );
+    if visual && r.impide_visual() {
+        return Err("El host ha desactivado las acciones sobre el tablero".into());
+    }
+    if let Peticion::AvisarTablero { aviso } = p {
+        let senala = matches!(aviso, AvisoTablero::Ping { .. } | AvisoTablero::Recorrido { .. });
+        if (senala && r.impide_senalar()) || (matches!(aviso, AvisoTablero::Arrastre { .. }) && r.impide_visual()) {
+            return Err("El host ha desactivado esa acción".into());
+        }
+    }
+    Ok(())
+}
+
 /// Como `permitida`, y `borradores` son las fichas nuevas que tiene abiertas (su id está reservado, aún no están en el banco).
 pub fn permitida_con(est: &EstadoPartida, jugador: IdJugador, p: &Peticion, subidas: &HashSet<String>, borradores: &HashSet<u16>) -> Result<(), String> {
     if jugador == ID_HOST {
         return Ok(());
     }
+    restriccion_permite(est.restriccion_jugadores, p)?;
     match p {
         Peticion::TirarDado { .. } | Peticion::ObtenerHistorialPersonal | Peticion::ObtenerConjuntoActivo => Ok(()), // cualquiera tira; `tirar_dado_de` rechaza el `clean`
         // Las macros: lo mismo que comprueban sus `_en` (que lo vuelven a mirar con el estado ya bloqueado)
@@ -641,6 +667,24 @@ mod tests {
             archivos_adjuntos: vec![Some(format!("archivos/entidad_{id}/notas.txt"))],
             es_unico: false, vision: 0, plantilla_id: None, actuales: vec![],
             propietarios,
+        }
+    }
+
+    #[test]
+    fn lo_que_el_host_quita_a_los_jugadores_se_rechaza_y_al_host_no() {
+        use crate::tablero_general::jugadores::RestriccionJugadores::*;
+        let mut e = estado();
+        let ping: Peticion = serde_json::from_value(json!({ "cmd": "avisar_tablero", "aviso": { "Ping": { "id_mapa": 1, "casilla": { "x": 1, "y": 1 } } } })).unwrap();
+        let borrado: Peticion = serde_json::from_value(json!({ "cmd": "avisar_tablero", "aviso": { "RecorridoBorrado": { "id_mapa": 1 } } })).unwrap();
+        let girar: Peticion = serde_json::from_value(json!({ "cmd": "rotar_instancia", "idInstancia": 1 })).unwrap();
+        let dado: Peticion = serde_json::from_value(json!({ "cmd": "tirar_dado", "comando": "1d20" })).unwrap();
+        for (r, ping_ok, girar_ok) in [(Ninguna, true, true), (Senalar, false, true), (Visual, false, false)] {
+            e.restriccion_jugadores = r;
+            assert_eq!(permitida(&e, 1, &ping, &HashSet::new()).is_ok(), ping_ok, "{r:?} ping");
+            assert_eq!(permitida(&e, 1, &girar, &HashSet::new()).is_ok(), girar_ok, "{r:?} girar");
+            assert!(permitida(&e, 1, &borrado, &HashSet::new()).is_ok(), "{r:?}: quitar la flecha que ya hay se deja");
+            assert!(permitida(&e, 1, &dado, &HashSet::new()).is_ok(), "{r:?}: los dados no son visuales");
+            assert!(permitida(&e, ID_HOST, &ping, &HashSet::new()).is_ok() && permitida(&e, ID_HOST, &girar, &HashSet::new()).is_ok(), "al host no");
         }
     }
 

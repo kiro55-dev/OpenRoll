@@ -294,7 +294,8 @@ su pantalla relee. Las peticiones de un jugador se ejecutan **en orden**, una a 
   interpreta el host con sus topes (2000 caracteres, 1000 pasos, 999 dados, 100 objetivos por SPREAD, 20 macros por jugador, 10 por
   ficha) y, con SPREAD, puede afectar a fichas ajenas que no estén ocultas. Una tirada privada (`EXECUTEP`) la ven el host y quien la
   hizo (`vista_para` filtra por `Tiradas.jugador`). Ver docs/macros.md.
-  También en el 18: `VistaJugador.huella_conjunto` (`Cambios.huella_conjunto`), el SHA-256 de las definiciones del conjunto en uso
+  También en el 18: `VistaJugador.restriccion` (`Ninguna`/`Senalar`/`Visual`, lo que el host quita a los jugadores desde la ventana de la
+  sala; el host lo comprueba en `permitida_con` y la pantalla del jugador esconde lo que rechazaría) y `VistaJugador.huella_conjunto` (`Cambios.huella_conjunto`), el SHA-256 de las definiciones del conjunto en uso
   (`conjuntos::huella`, calculado sobre todo, no sobre lo que ve el jugador). Lo lleva la plantilla de ficha que exporta un jugador
   para que al importar se sepa si es del mismo conjunto. Al exportar, el jugador pide además el conjunto entero con la acción
   `obtener_conjunto_activo` (solo lee, sin macros, 6 por minuto) para que su plantilla lleve lo mismo que la del host.
