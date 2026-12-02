@@ -632,6 +632,23 @@
     });
   });
 
+  // El host quita a los jugadores el señalar: las flechas que había de ellos se van en ese momento (en la pantalla del host, en la de los
+  // demás jugadores y la propia de quien la tenía dibujada). La del host se queda.
+  $effect(() => {
+    const quitado = partida.restriccion !== 'Ninguna';
+    untrack(() => {
+      if (!quitado) return;
+      if (recorridosAjenos.quitarDeJugadores()) versionAjenos++;
+      if (!partida.puedeSenalar && (recorrido.length || midiendo)) {
+        cancelarRecorridoPendiente();
+        recorrido = [];
+        origenRecorrido = null;
+        midiendo = false;
+        derechoSobreFicha = null;
+      }
+    });
+  });
+
   // Capa de marcas (pings y recorrido): se repinta si cambia algo suyo o mientras haya pings animándose
   let marcasPendientes = true;
   let rafId = 0;

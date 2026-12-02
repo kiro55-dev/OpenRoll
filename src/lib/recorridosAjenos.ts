@@ -43,6 +43,13 @@ export class RecorridosAjenos {
     this.#flechas.delete(jugador);
   }
 
+  /** Quita las de todos los jugadores y deja la del host (0): el host les quitó el señalar y sus flechas no se quedan en pantalla. */
+  quitarDeJugadores(): boolean {
+    let cambio = false;
+    for (const jugador of [...this.#flechas.keys()]) if (jugador !== 0) cambio = this.#flechas.delete(jugador) || cambio;
+    return cambio;
+  }
+
   /** Quita todas (al cambiar de mapa). */
   limpiar(): void {
     this.#flechas.clear();

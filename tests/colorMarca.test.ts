@@ -186,4 +186,14 @@ describe("las flechas de los demás: una por persona, todas a la vez", () => {
     r.limpiar();
     expect(r.lista()).toEqual([]);
   });
+
+  it("al quitar el señalar a los jugadores se van sus flechas y se queda la del host", () => {
+    const r = new RecorridosAjenos();
+    r.recibir(flecha(0, 5), 1);
+    r.recibir(flecha(1, 2), 1);
+    r.recibir(flecha(2, 3), 1);
+    expect(r.quitarDeJugadores()).toBe(true);
+    expect(r.lista().map((f) => f.jugador)).toEqual([0]);
+    expect(r.quitarDeJugadores()).toBe(false); // ya no había ninguna
+  });
 });
