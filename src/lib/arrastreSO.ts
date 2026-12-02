@@ -211,43 +211,59 @@ function escucharTauri(): () => void {
 }
 
 function escucharNavegador(): () => void {
-  // dragenter y dragleave se repiten con cada elemento hijo: se cuentan para saber cuándo sale de verdad de la página
-  let dentro = 0;
   const esDeArchivos = (e: DragEvent) => !!e.dataTransfer?.types?.includes("Files");
   const tipos = (e: DragEvent) => [...(e.dataTransfer?.items ?? [])].filter((i) => i.kind === "file").map((i) => deMime(i.type));
   const bajo = (e: DragEvent) => document.elementFromPoint(e.clientX, e.clientY);
 
+  // Red de seguridad: mientras se arrastra, `dragover` se repite varias veces por segundo aunque el ratón esté quieto. Si dejan de llegar
+  // (el navegador no avisó del final: un componente que frena el `drop`, un `dragleave` perdido...) el resaltado se quita solo.
+  let reloj: ReturnType<typeof setTimeout> | null = null;
+  const armar = () => {
+    if (reloj) clearTimeout(reloj);
+    reloj = setTimeout(terminarTodo, 1000);
+  };
+  function terminarTodo() {
+    if (reloj) clearTimeout(reloj);
+    reloj = null;
+    terminar();
+  }
+
   const alEntrar = (e: DragEvent) => {
     if (!esDeArchivos(e)) return;
-    dentro++;
     empezar(tipos(e), bajo(e));
+    armar();
   };
   const alPasar = (e: DragEvent) => {
     if (!esDeArchivos(e)) return;
     if (!activo) empezar(tipos(e), bajo(e));
     else pintar(bajo(e));
+    armar();
     // Soltar un archivo donde nada lo recoge haría que el navegador lo abra y deje la partida: se cancela salvo en una zona que lo acepta
     if (!encima) e.preventDefault();
   };
+  // Sale de verdad de la página cuando el `dragleave` no tiene a dónde ir (`relatedTarget` nulo): no se cuentan entradas y salidas, que
+  // se descuadran (elementos que se crean o desaparecen durante el arrastre) y dejaban el velo puesto
   const alSalir = (e: DragEvent) => {
     if (!esDeArchivos(e)) return;
-    dentro = Math.max(0, dentro - 1);
-    if (dentro === 0) terminar();
+    if (!e.relatedTarget) terminarTodo();
   };
+  // En CAPTURA: una zona que atiende el `drop` y frena su propagación (la ventana de la ficha) no puede esconderlo
   const alSoltar = (e: DragEvent) => {
     if (esDeArchivos(e) && !encima) e.preventDefault();
-    dentro = 0;
-    terminar();
+    terminarTodo();
   };
-  window.addEventListener("dragenter", alEntrar);
-  window.addEventListener("dragover", alPasar);
-  window.addEventListener("dragleave", alSalir);
-  window.addEventListener("drop", alSoltar);
+  const alAcabar = () => terminarTodo();
+  window.addEventListener("dragenter", alEntrar, true);
+  window.addEventListener("dragover", alPasar, true);
+  window.addEventListener("dragleave", alSalir, true);
+  window.addEventListener("drop", alSoltar, true);
+  window.addEventListener("dragend", alAcabar, true);
   return () => {
-    window.removeEventListener("dragenter", alEntrar);
-    window.removeEventListener("dragover", alPasar);
-    window.removeEventListener("dragleave", alSalir);
-    window.removeEventListener("drop", alSoltar);
-    terminar();
+    window.removeEventListener("dragenter", alEntrar, true);
+    window.removeEventListener("dragover", alPasar, true);
+    window.removeEventListener("dragleave", alSalir, true);
+    window.removeEventListener("drop", alSoltar, true);
+    window.removeEventListener("dragend", alAcabar, true);
+    terminarTodo();
   };
 }
