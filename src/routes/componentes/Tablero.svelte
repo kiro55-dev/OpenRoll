@@ -1057,8 +1057,8 @@
     </div>
   {/if}
   {#if !hayMapa}
-    <!-- Solo el host crea mapas: un jugador sin ningún mapa compartido no ve ningún aviso -->
-    {#if !esJugador}<div class="sin-mapa">Crea un mapa</div>{/if}
+    <!-- Solo el host crea mapas: un jugador espera a que haga público alguno -->
+    <div class="sin-mapa">{esJugador ? 'Espere a que el host haga público un mapa' : 'Crea un mapa'}</div>
   {:else if conversionImagen.convierte(mapa.id)}
     <div class="sin-mapa convirtiendo"><TextoConvirtiendo /></div>
   {/if}
