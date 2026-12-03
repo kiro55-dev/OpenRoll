@@ -1104,7 +1104,7 @@ mod tests {
         let e = sala.estado();
         let r = crate::tablero_general::partida::mover_instancia_en(
             1,
-            Some(crate::tablero_general::instancias::Destino { id_mapa: 2, casilla: Casilla { x: 3, y: 3 } }),
+            Some(crate::tablero_general::instancias::Destino { id_mapa: 2, casilla: Some(Casilla { x: 3, y: 3 }) }),
             e,
         );
         assert!(r.is_ok());

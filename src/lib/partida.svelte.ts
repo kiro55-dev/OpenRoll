@@ -351,6 +351,12 @@ export interface Destino {
   casilla: Casilla;
 }
 
+/** Asignada a un mapa SIN casilla (soltada sobre su tarjeta de la lista): no se dibuja en el tablero. */
+export interface DestinoMapa {
+  id_mapa: number;
+  casilla: null;
+}
+
 export interface Instancia {
   id_instancia: number;
   id_mapa: number | null;
@@ -436,9 +442,12 @@ export function estaEnMapa(instancia: Instancia, idMapa: number | null | undefin
   return idMapa != null && instancia.id_mapa === idMapa && typeof instancia.coordenadas === "object";
 }
 
-/** ¿Puede estar en la batalla del mapa `idMapa`? Las puestas en su tablero y las que no están puestas en ninguno (`NoPuesto`). */
+/** ¿Es de este mapa o de ninguno? Las puestas en su tablero, las asignadas a él sin casilla y las sin colocar y sin mapa. Las
+ *  de OTRO mapa (puestas o asignadas) no. Es lo que enseñan INSTANCIAS con «Este mapa» y la batalla. */
 export function estaEnMapaOSinColocar(instancia: Instancia, idMapa: number | null | undefined): boolean {
-  return estaEnMapa(instancia, idMapa) || (idMapa != null && instancia.id_mapa === null && instancia.coordenadas === "NoPuesto");
+  if (idMapa == null) return false;
+  if (estaEnMapa(instancia, idMapa)) return true;
+  return instancia.coordenadas === "NoPuesto" && (instancia.id_mapa === null || instancia.id_mapa === idMapa);
 }
 
 /**
@@ -1381,7 +1390,7 @@ class Partida {
    * única que ya tenía instancia la reutiliza (Rust decide). Soltada en «Fichas activas» queda
    * seleccionada; en el tablero no (así no se dibujan sus formas al soltarla).
    */
-  async instanciar(idEntidad: number, destino: Destino | null, oculto = false) {
+  async instanciar(idEntidad: number, destino: Destino | DestinoMapa | null, oculto = false) {
     if (!this.puedeAccionVisual) return;
     const instancia = await this.#cambiarInstancias<Instancia>("instanciar_entidad", { idEntidad, destino, oculto });
     if (instancia && destino === null) this.seleccionarInstancia(instancia);
@@ -1392,7 +1401,7 @@ class Partida {
    * `destino` y las demás en cuadrícula a su lado (Rust); con null, todas activas sin colocar.
    * Como con una sola: en «Fichas activas» quedan todas con el foco; en el tablero, ninguna.
    */
-  async instanciarVarias(idsEntidades: number[], destino: Destino | null, oculto = false) {
+  async instanciarVarias(idsEntidades: number[], destino: Destino | DestinoMapa | null, oculto = false) {
     if (!this.puedeAccionVisual) return;
     const creadas = await this.#cambiarInstancias<Instancia[]>("instanciar_entidades", { ids: idsEntidades, destino, oculto });
     if (creadas?.length && destino === null) this.#cambiarFoco(creadas.map((i) => i.id_instancia));
@@ -1475,6 +1484,13 @@ class Partida {
       i.id_instancia === idInstancia ? { ...i, id_mapa: null, coordenadas: "NoPuesto" as const } : i
     );
     await this.#cambiarInstancias("mover_instancia", { idInstancia, destino: null });
+  }
+
+  /** Asigna instancias a un mapa SIN casilla (soltarlas sobre su tarjeta de la lista): dejan el tablero y siguen siendo de ese mapa. Solo el host. */
+  async asignarAMapa(ids: number[], idMapa: number) {
+    if (esJugador || !this.puedeAccionVisual || ids.length === 0) return;
+    this.instancias = this.instancias.map((i) => (ids.includes(i.id_instancia) ? { ...i, id_mapa: idMapa, coordenadas: "NoPuesto" as const } : i));
+    await this.#cambiarInstancias("asignar_instancias_a_mapa", { ids, idMapa });
   }
 
   /** Rejilla de un mapa con su tamaño guardado: la misma con la que calcula Rust. */

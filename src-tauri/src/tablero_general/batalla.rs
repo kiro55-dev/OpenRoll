@@ -13,7 +13,7 @@ use crate::tablero_general::dados::{dividir_comparacion, parsear_comando, tirar_
 use crate::tablero_general::estado::{DeltaPartida, EstadoPartida};
 use crate::tablero_general::jugadores::controla_instancia;
 use crate::tablero_general::modelos::{IdJugador, ID_HOST};
-use crate::tablero_general::modelos::{Batalla, GrupoBatalla, Instancia};
+use crate::tablero_general::modelos::{Batalla, Coordenada, GrupoBatalla, Instancia};
 use crate::tablero_general::partida::{registrar, registrar_tirada_en, AppState};
 use serde::Deserialize;
 
@@ -184,6 +184,10 @@ pub fn al_llegar(est: &mut EstadoPartida, id_instancia: u16, antes_visible_aqui:
     }
     let Some(inst) = est.instancias_activas.iter().find(|i| i.id_instancia == id_instancia) else { return };
     let (Some(id_mapa), false) = (inst.id_mapa, inst.oculto) else { return };
+    // Una asignada al mapa sin casilla no llega al tablero: no participa por defecto
+    if !matches!(inst.coordenadas, Coordenada::Casilla(_)) {
+        return;
+    }
     let Some(m) = est.mapas.iter().position(|m| m.id == id_mapa) else { return };
     let Some(batalla) = &est.mapas[m].batalla else { return };
     if batalla.grupos.len() != 1 || batalla.grupos[0].miembros.contains(&id_instancia) {
@@ -278,7 +282,7 @@ pub fn empezar_con_grupos(state: &AppState, comando: &str, tirada: &str, grupos:
             .copied()
             .filter(|id| {
                 est.instancias_activas.iter().any(|i| {
-                    i.id_instancia == *id && !i.oculto && if solo_puestas { i.id_mapa == Some(id_mapa) } else { del_mapa_o_sin_colocar(i, id_mapa) }
+                    i.id_instancia == *id && !i.oculto && if solo_puestas { i.id_mapa == Some(id_mapa) && matches!(i.coordenadas, Coordenada::Casilla(_)) } else { del_mapa_o_sin_colocar(i, id_mapa) }
                 })
             })
             .collect()
@@ -566,6 +570,8 @@ mod tests {
         let mut i = crate::tablero_general::estado::tests::instancia(id, 10);
         i.orden = orden;
         i.id_mapa = mapa;
+        // Con mapa, puesta en el tablero (la ficha de pruebas nace sin casilla)
+        i.coordenadas = if mapa.is_some() { Coordenada::Casilla(Casilla { x: 0, y: 0 }) } else { Coordenada::NoPuesto };
         i
     }
 
@@ -843,8 +849,21 @@ mod tests {
             i.base.nombre = "F6".into();
             est.instancias_activas.push(i);
         }
+        // Otra asignada al mapa 1 pero sin casilla (id_mapa Some + NoPuesto)
+        {
+            let mut est = s.lock();
+            let mut i = inst(7, 6, Some(1));
+            i.coordenadas = Coordenada::NoPuesto;
+            i.base.nombre = "F7".into();
+            est.instancias_activas.push(i);
+        }
         // Con el comando solo: no participa
         empezar_en(&s, "Batalla", "").unwrap();
+        assert_eq!(miembros(&s), vec![1, 2, 4]);
+        // Y aunque «llegue» (se modifica), tampoco entra sola
+        let i7 = s.lock().instancias_activas.iter().find(|i| i.id_instancia == 7).unwrap().clone();
+        s.lock().aplicar_delta(&DeltaPartida::InstanciaModificada(Instancia { oculto: true, ..i7.clone() }));
+        s.lock().aplicar_delta(&DeltaPartida::InstanciaModificada(i7));
         assert_eq!(miembros(&s), vec![1, 2, 4]);
         // A mano sí: se mete en el grupo y se saca de él
         mover_a_grupo_en(&s, 1, &[6], 1).unwrap();

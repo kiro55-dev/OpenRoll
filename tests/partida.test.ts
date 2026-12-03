@@ -1319,6 +1319,9 @@ describe("tarea 29: «Fichas activas» solo del mapa abierto", () => {
     expect(estaEnMapaOSinColocar(i(null, "NoPuesto"), 1)).toBe(true);
     expect(estaEnMapaOSinColocar(i(2, { Casilla: { x: 0, y: 0 } }), 1)).toBe(false);
     expect(estaEnMapaOSinColocar(i(null, "NoPuesto"), null)).toBe(false);
+    // Asignada a un mapa sin casilla: es de ese mapa, no de los demás
+    expect(estaEnMapaOSinColocar(i(1, "NoPuesto"), 1)).toBe(true);
+    expect(estaEnMapaOSinColocar(i(2, "NoPuesto"), 1)).toBe(false);
   });
 
   it("reordenarConOcultas: las visibles cambian de orden en sus huecos y las ocultas no se mueven", async () => {

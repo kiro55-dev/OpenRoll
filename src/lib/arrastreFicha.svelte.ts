@@ -8,7 +8,7 @@
 // las tarjetas de «Fichas activas» llevan `data-indice` para reordenarlas.
 // Qué hacer en cada caso lo decide `accionAlSoltar` (pura, con tests); las reglas finas (ficha
 // única, casilla encajada...) las aplica Rust.
-import { partida, reordenarConOcultas, type Destino, type Entidad, type Instancia } from "$lib/partida.svelte";
+import { partida, reordenarConOcultas, type Destino, type DestinoMapa, type Entidad, type Instancia } from "$lib/partida.svelte";
 import { ladosInstancia, tamanoCuerpo, type Lados } from "$lib/tablero";
 import { esJugador } from "$lib/modo";
 import { grupoDe } from "$lib/batalla";
@@ -22,11 +22,13 @@ export type OrigenArrastre =
   | { entidad: Entidad }
   | { entidades: Entidad[] }
   | { instancia: Instancia; desde: "activas" | "tablero"; grupo?: Instancia[] };
-export type ZonaDestino = "tablero" | "activas" | "banco";
+/** `mapa`: la tarjeta de un mapa de la lista MAPAS (solo el host): lo soltado queda asignado a ese mapa sin casilla. */
+export type ZonaDestino = "tablero" | "activas" | "banco" | "mapa";
 
 export type AccionArrastre =
-  | { tipo: "instanciar"; idEntidad: number; destino: Destino | null; oculto?: boolean }
-  | { tipo: "instanciarVarias"; idsEntidades: number[]; destino: Destino | null; oculto?: boolean }
+  | { tipo: "instanciar"; idEntidad: number; destino: Destino | DestinoMapa | null; oculto?: boolean }
+  | { tipo: "instanciarVarias"; idsEntidades: number[]; destino: Destino | DestinoMapa | null; oculto?: boolean }
+  | { tipo: "aMapa"; ids: number[]; idMapa: number }
   | { tipo: "mover"; idInstancia: number; destino: Destino }
   | { tipo: "moverVarias"; ids: number[]; idMapa: number; dx: number; dy: number }
   | { tipo: "quitarDelTablero"; idInstancia: number }
@@ -59,6 +61,9 @@ export function moverEnLista(ids: readonly number[], id: number, indice: number)
  * | varias del banco       | en cuadrícula        | todas sin casilla      | nada         |
  * | instancia del tablero  | mover ahí            | quitar del tablero     | borrar       |
  * | grupo del tablero      | moverlas juntas      | quitarlas del tablero  | borrarlas    |
+ *
+ * Zona `mapa` (tarjeta de la lista MAPAS, `idMapa`): una o varias del banco → instanciar en ese mapa sin casilla; una
+ * instancia o su grupo → `aMapa` (salen del tablero, siguen en la lista).
  * | instancia de activas   | mover ahí            | reordenar              | borrar       |
  *
  * Con un grupo, el desplazamiento es el de la ficha cogida: de su casilla a `casilla`.
@@ -73,8 +78,18 @@ export function accionAlSoltar(
   oculto = false,
   /** Solo en una batalla con cajas: la caja bajo el cursor (`destino`; 0 = «No participa»), la de la ficha cogida (`origen`) y las
    *  que se llevan (`ids`). Soltar en otra caja cambia de grupo en vez de reordenar. */
-  cajas: { destino: number | null; origen: number; ids: number[] } | null = null
+  cajas: { destino: number | null; origen: number; ids: number[] } | null = null,
+  /** Solo con la zona `mapa`: la tarjeta de mapa bajo el cursor. */
+  idMapa: number | null = null
 ): AccionArrastre | null {
+  if (zona === "mapa") {
+    // Asignado a ese mapa sin casilla: del banco se crea así; una instancia (o su grupo) deja el tablero y se queda en la lista
+    if (idMapa === null) return null;
+    const sinCasilla: DestinoMapa = { id_mapa: idMapa, casilla: null };
+    if ("entidad" in origen) return { tipo: "instanciar", idEntidad: origen.entidad.id, destino: sinCasilla, ...(oculto && { oculto }) };
+    if ("entidades" in origen) return { tipo: "instanciarVarias", idsEntidades: origen.entidades.map((e) => e.id), destino: sinCasilla, ...(oculto && { oculto }) };
+    return { tipo: "aMapa", ids: instanciasArrastradas(origen).map((i) => i.id_instancia), idMapa };
+  }
   if ("entidad" in origen) {
     const idEntidad = origen.entidad.id;
     if (zona === "tablero") return casilla ? { tipo: "instanciar", idEntidad, destino: casilla, ...(oculto && { oculto }) } : null;
@@ -138,6 +153,8 @@ export function ejecutarAccion(accion: AccionArrastre) {
       return partida.instanciar(accion.idEntidad, accion.destino, accion.oculto);
     case "instanciarVarias":
       return partida.instanciarVarias(accion.idsEntidades, accion.destino, accion.oculto);
+    case "aMapa":
+      return partida.asignarAMapa(accion.ids, accion.idMapa);
     case "mover":
       return partida.moverInstancia(accion.idInstancia, accion.destino);
     case "moverVarias":
@@ -178,6 +195,8 @@ export interface ArrastreEnCurso {
   grupoBatalla: number | null;
   /** Una instancia de «Fichas activas» llevada sobre una caja de grupo de la ventana «Empezar batalla» (`data-caja-conf`), o null. */
   cajaConf: number | null;
+  /** Con la zona `mapa`: el mapa de la tarjeta bajo el cursor (`data-mapa-id`), o null. */
+  idMapa: number | null;
 }
 
 type ResolverCasilla = (clientX: number, clientY: number, lados: Lados, agarre: ArrastreEnCurso["agarre"]) => Destino | null;
@@ -273,7 +292,7 @@ class ArrastreFicha {
   // Pone el arrastre en (x, y) (px de la ventana): qué zona hay debajo y, en «Fichas activas», qué posición
   #actualizar(origen: OrigenArrastre, foto: string | null, lados: Lados, agarre: ArrastreEnCurso["agarre"], x: number, y: number, oculto: boolean) {
     const zona = zonaEn(x, y);
-    this.actual = { origen, foto, lados, x, y, zona, indice: zona === "activas" ? indiceEn(x, y) : null, agarre, oculto, grupoBatalla: zona === "activas" ? grupoBatallaEn(x, y) : null, cajaConf: "instancia" in origen && origen.desde === "activas" ? cajaConfEn(x, y) : null };
+    this.actual = { origen, foto, lados, x, y, zona, indice: zona === "activas" ? indiceEn(x, y) : null, agarre, oculto, grupoBatalla: zona === "activas" ? grupoBatallaEn(x, y) : null, cajaConf: "instancia" in origen && origen.desde === "activas" ? cajaConfEn(x, y) : null, idMapa: zona === "mapa" ? mapaEn(x, y) : null };
   }
 
   // Termina el arrastre en curso: hace lo que toque donde se soltó
@@ -305,9 +324,14 @@ class ArrastreFicha {
       const ids = enFoco ? partida.instanciasVisibles.filter((i) => partida.idsSeleccionados.includes(i.id_instancia)).map((i) => i.id_instancia) : [cogida];
       cajas = { destino: a.grupoBatalla, origen: grupoDe(partida.batallaActual, cogida)?.id ?? 0, ids };
     }
-    const accion = accionAlSoltar(origen, a.zona, casilla, orden, a.indice, oculto, cajas);
+    const accion = accionAlSoltar(origen, a.zona, casilla, orden, a.indice, oculto, cajas, a.idMapa);
     // El orden de «Fichas activas» y los grupos de la batalla son del host
     if (esJugador && (accion?.tipo === "reordenar" || accion?.tipo === "aGrupo")) return;
+    // Al llevar una instancia que tiene el foco a la tarjeta de un mapa, van todas las que lo tienen (como en las cajas de una batalla)
+    if (accion?.tipo === "aMapa" && "instancia" in origen && partida.idsSeleccionados.includes(origen.instancia.id_instancia)) {
+      const existentes = new Set(partida.instancias.map((i) => i.id_instancia));
+      accion.ids = [...new Set([...accion.ids, ...partida.idsSeleccionados.filter((id) => existentes.has(id))])];
+    }
     if (accion?.tipo === "reordenar") {
       accion.ids = reordenarConOcultas(partida.instanciasOrdenadas.map((i) => i.id_instancia), accion.ids);
     }
@@ -342,7 +366,14 @@ class ArrastreFicha {
 function zonaEn(x: number, y: number): ZonaDestino | null {
   const el = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-destino]");
   const zona = el?.dataset.destino;
-  return zona === "tablero" || zona === "activas" || zona === "banco" ? zona : null;
+  return zona === "tablero" || zona === "activas" || zona === "banco" || zona === "mapa" ? zona : null;
+}
+
+/** El mapa de la tarjeta de la lista MAPAS bajo un punto (`data-destino="mapa"` + `data-mapa-id`), si la hay. */
+function mapaEn(x: number, y: number): number | null {
+  const el = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-destino="mapa"]');
+  const id = el?.dataset.mapaId;
+  return id === undefined ? null : Number(id);
 }
 
 /** La caja de grupo de la ventana «Empezar batalla» bajo el cursor (0 = «No participa»), si la hay. */

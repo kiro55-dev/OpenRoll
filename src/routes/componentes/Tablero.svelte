@@ -9,6 +9,7 @@
     rejillaDe, pantallaAMundo, mundoAPantalla, casillaEn, casillaMasCercana, extenderRecorrido, origenAlSoltar,
     disposicionEnCuadricula, desplazarGrupo, ladosInstancia
   } from '$lib/tablero';
+  import { esJugador } from '$lib/modo';
   import { partida, numeroDe, veParametro } from '$lib/partida.svelte';
   import { arrastre, baseDe, ladosDeEntidad, instanciasArrastradas } from '$lib/arrastreFicha.svelte';
   import { miniaturas } from '$lib/miniaturas.svelte';
@@ -1056,7 +1057,8 @@
     </div>
   {/if}
   {#if !hayMapa}
-    <div class="sin-mapa">Crea un mapa</div>
+    <!-- Solo el host crea mapas: un jugador sin ningún mapa compartido no ve ningún aviso -->
+    {#if !esJugador}<div class="sin-mapa">Crea un mapa</div>{/if}
   {:else if conversionImagen.convierte(mapa.id)}
     <div class="sin-mapa convirtiendo"><TextoConvirtiendo /></div>
   {/if}

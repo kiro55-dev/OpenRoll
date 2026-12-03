@@ -30,7 +30,7 @@
   const MAX_GRUPOS = 10;
   /** Las instancias que pueden participar: las puestas en este mapa y las no puestas, a la vista, en su orden. */
   const fichas = $derived(partida.instanciasOrdenadas.filter((i) => estaEnMapaOSinColocar(i, partida.mapaActual?.id) && !i.oculto));
-  const sinColocar = (id: number) => partida.instancias.some((i) => i.id_instancia === id && i.id_mapa === null);
+  const sinColocar = (id: number) => partida.instancias.some((i) => i.id_instancia === id && i.coordenadas === "NoPuesto");
   const grupoDeFicha = (id: number) => asignacion[id] ?? (sinColocar(id) ? 0 : (grupos[0]?.clave ?? 0));
 
   /** Las fichas elegidas (Ctrl+clic) para llevarlas juntas, y el arrastre en marcha. */

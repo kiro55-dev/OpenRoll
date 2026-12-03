@@ -5,6 +5,7 @@
   import { flip } from "svelte/animate";
   import { open } from "@tauri-apps/plugin-dialog";
   import { partida, type Mapa } from "$lib/partida.svelte";
+  import { arrastre } from "$lib/arrastreFicha.svelte";
   import { miniaturas } from "$lib/miniaturas.svelte";
   import { conversionImagen } from "$lib/conversionImagen.svelte";
   import TextoConvirtiendo from "../comunes/TextoConvirtiendo.svelte";
@@ -112,6 +113,8 @@
           class:seleccionado={partida.mapaActual?.id === m.id}
           class:fantasma-origen={lista.activo && lista.item?.id === m.id}
           data-mapa-id={m.id}
+          data-destino={esJugador ? undefined : "mapa"}
+          class:destino={!esJugador && arrastre.actual?.zona === "mapa" && arrastre.actual.idMapa === m.id}
           data-indice={i}
           onpointerdown={(e) => lista.iniciar(m, i, e)}
           ondblclick={(e) => {
@@ -221,6 +224,7 @@
   }
   .tarjeta-mapa:active { cursor: grabbing; }
   .tarjeta-mapa.seleccionado { border-color: #3b82f6; background: #2a2a32; }
+  .tarjeta-mapa.destino { border-color: #60a5fa; background: rgba(96, 165, 250, 0.15); }
   .tarjeta-mapa.nueva { border-style: dashed; font-size: 14px; padding: 6px; cursor: pointer; }
   .tarjeta-mapa.nueva:disabled { opacity: 0.4; cursor: not-allowed; }
   .convirtiendo { font-size: 9px; color: #a1a1aa; padding: 0 2px; }

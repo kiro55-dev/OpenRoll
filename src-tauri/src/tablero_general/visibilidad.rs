@@ -14,7 +14,7 @@
 use crate::tablero_general::cambios_entidad::CambioEntidad;
 use crate::tablero_general::estado::EstadoPartida;
 use crate::tablero_general::jugadores::es_propietario;
-use crate::tablero_general::modelos::{DefinicionParametro, Entidad, IdJugador, Instancia, Mapa, Zona, ID_HOST};
+use crate::tablero_general::modelos::{Coordenada, DefinicionParametro, Entidad, IdJugador, Instancia, Mapa, Zona, ID_HOST};
 
 /// El host ve TODOS sus parámetros (en «Fichas activas», en la caja de parámetros y en el tablero): que un
 /// parámetro sea público solo decide si se ENVÍA a los jugadores (`vista_para`). Poner este interruptor a `true`
@@ -66,7 +66,8 @@ pub fn instancias_para_el_master(instancias: &[Instancia], ocultar_privados: boo
 /// Las instancias tal como las ve `jugador`. El host, todas (las ocultas también). Un jugador, ninguna instancia
 /// OCULTA (ni de sus propias fichas: es el host quien la oculta) y, de las demás:
 ///  * las de sus fichas, enteras y estén donde estén (las tiene activas aunque no estén en el tablero);
-///  * las demás, filtradas con `vista_jugador`, solo si están puestas en un mapa compartido.
+///  * las demás, filtradas con `vista_jugador`, solo si están puestas (con casilla) en un mapa compartido: una asignada a un mapa
+///    sin casilla no sale.
 pub fn instancias_para(jugador: IdJugador, instancias: &[Instancia], compartidos: &[u16], definiciones: &[DefinicionParametro]) -> Vec<Instancia> {
     instancias
         .iter()
@@ -74,7 +75,7 @@ pub fn instancias_para(jugador: IdJugador, instancias: &[Instancia], compartidos
         .filter_map(|i| {
             if es_propietario(jugador, &i.base) {
                 Some(i.clone())
-            } else if i.id_mapa.is_some_and(|m| compartidos.contains(&m)) {
+            } else if i.id_mapa.is_some_and(|m| compartidos.contains(&m)) && matches!(i.coordenadas, Coordenada::Casilla(_)) {
                 Some(vista_jugador(i, definiciones))
             } else {
                 None
@@ -302,6 +303,11 @@ mod tests {
         let mut sin_colocar = instancia();
         sin_colocar.id_mapa = None;
         assert!(instancias_para(4, &[sin_colocar], &[2], &parametros_por_defecto()).is_empty());
+        // Asignada a un mapa compartido pero sin casilla: tampoco (y su dueño sí la tiene)
+        let mut sin_casilla = instancia();
+        sin_casilla.coordenadas = Coordenada::NoPuesto;
+        assert!(instancias_para(4, &[sin_casilla.clone()], &[2], &parametros_por_defecto()).is_empty());
+        assert_eq!(instancias_para(3, &[sin_casilla], &[2], &parametros_por_defecto()).len(), 1);
     }
 
     fn mapa(id: u16, zona: u16, fondo: &str, compartido: bool) -> Mapa {

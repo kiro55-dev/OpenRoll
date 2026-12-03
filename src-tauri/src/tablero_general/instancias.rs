@@ -11,12 +11,20 @@ use crate::tablero_general::modelos::*;
 use crate::tablero_general::papelera;
 use crate::tablero_general::tablero;
 
-/// Dónde se pone una instancia: una casilla de un mapa. `None` (en `Option<Destino>`) = activa pero
-/// fuera del tablero.
+/// Dónde se pone una instancia: una casilla de un mapa, o (`casilla: None`) asignada a ese mapa pero sin
+/// casilla, sin dibujarse en el tablero. `None` (en `Option<Destino>`) = activa pero sin mapa ni casilla.
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Destino {
     pub id_mapa: u16,
-    pub casilla: Casilla,
+    #[serde(default)]
+    pub casilla: Option<Casilla>,
+}
+
+impl Destino {
+    /// ¿Va a quedar dibujada en el tablero (con casilla)?
+    fn con_casilla(destino: Option<Destino>) -> bool {
+        destino.is_some_and(|d| d.casilla.is_some())
+    }
 }
 
 /// El menor id de instancia que no usa nadie (ni una activa ni una de la papelera).
@@ -69,7 +77,7 @@ pub fn instanciar(est: &EstadoPartida, id_entidad: u16, destino: Option<Destino>
         // La última de «Fichas activas»
         orden: est.instancias_activas.iter().map(|i| i.orden.saturating_add(1)).max().unwrap_or(0),
         // En el tablero, encima de todas; sin colocar no importa
-        capa: if destino.is_some() { capa_superior(est) } else { 0 },
+        capa: if Destino::con_casilla(destino) { capa_superior(est) } else { 0 },
         oculto,
         atenuada: false,
     }))
@@ -136,7 +144,29 @@ pub fn capa_superior(est: &EstadoPartida) -> u32 {
 
 /// Al ponerla en el tablero sube encima de todas; al quitarla de él conserva la que tenía.
 fn capa_al_colocar(est: &EstadoPartida, inst: &Instancia, destino: Option<Destino>) -> u32 {
-    if destino.is_some() { capa_superior(est) } else { inst.capa }
+    if Destino::con_casilla(destino) { capa_superior(est) } else { inst.capa }
+}
+
+/// Asigna instancias a un mapa SIN casilla: dejan el tablero (si estaban en él) y siguen siendo de ese mapa. Una
+/// `InstanciaModificada` por instancia, en orden; el resto (capa, giro, valores…) no cambia.
+pub fn asignar_a_mapa(est: &EstadoPartida, ids: &[u16], id_mapa: u16) -> Result<Vec<DeltaPartida>, String> {
+    if !est.mapas.iter().any(|m| m.id == id_mapa) {
+        return Err("Ese mapa no existe".into());
+    }
+    let mut deltas = Vec::with_capacity(ids.len());
+    for (k, id) in ids.iter().enumerate() {
+        if ids[..k].contains(id) {
+            return Err("Una instancia repetida".into());
+        }
+        let inst = buscar(est, *id)?;
+        deltas.push(DeltaPartida::InstanciaModificada(Instancia {
+            id_mapa: Some(id_mapa),
+            coordenadas: Coordenada::NoPuesto,
+            atenuada: false,
+            ..inst.clone()
+        }));
+    }
+    Ok(deltas)
 }
 
 /// Gira la instancia un cuarto de vuelta en el sentido del reloj, sobre su casilla central. Si al
@@ -145,7 +175,9 @@ pub fn rotar(est: &EstadoPartida, id_instancia: u16) -> Result<DeltaPartida, Str
     let inst = buscar(est, id_instancia)?;
     let girada = Instancia { rotacion: (inst.rotacion + 1) % 4, ..inst.clone() };
     let destino = match (girada.id_mapa, girada.coordenadas) {
-        (Some(id_mapa), Coordenada::Casilla(casilla)) => Some(Destino { id_mapa, casilla }),
+        (Some(id_mapa), Coordenada::Casilla(casilla)) => Some(Destino { id_mapa, casilla: Some(casilla) }),
+        // Sin casilla no hay nada que encajar, pero no pierde su mapa
+        (Some(id_mapa), _) => Some(Destino { id_mapa, casilla: None }),
         _ => None,
     };
     let (id_mapa, coordenadas) = colocar(est, tablero::lados_instancia(&girada), destino)?;
@@ -212,7 +244,8 @@ fn buscar(est: &EstadoPartida, id_instancia: u16) -> Result<&Instancia, String> 
 fn colocar(est: &EstadoPartida, lados: (u16, u16), destino: Option<Destino>) -> Result<(Option<u16>, Coordenada), String> {
     let Some(d) = destino else { return Ok((None, Coordenada::NoPuesto)) };
     let mapa = est.mapas.iter().find(|m| m.id == d.id_mapa).ok_or("Ese mapa no existe")?;
-    let casilla = tablero::encajar(tablero::Rejilla::de(mapa), d.casilla, lados);
+    let Some(casilla) = d.casilla else { return Ok((Some(mapa.id), Coordenada::NoPuesto)) };
+    let casilla = tablero::encajar(tablero::Rejilla::de(mapa), casilla, lados);
     Ok((Some(mapa.id), Coordenada::Casilla(casilla)))
 }
 
@@ -303,7 +336,7 @@ mod tests {
     }
 
     const fn en(id_mapa: u16, x: u16, y: u16) -> Option<Destino> {
-        Some(Destino { id_mapa, casilla: Casilla { x, y } })
+        Some(Destino { id_mapa, casilla: Some(Casilla { x, y }) })
     }
 
     /// Construye el delta y lo aplica, como hace el comando.
@@ -348,6 +381,41 @@ mod tests {
         hacer(&mut e, |e| instanciar(e, 1, None, false));
         let i = &e.instancias_activas[0];
         assert_eq!((i.id_mapa, i.coordenadas), (None, Coordenada::NoPuesto));
+    }
+
+    #[test]
+    fn instanciar_en_un_mapa_sin_casilla_la_asigna_sin_ponerla_en_el_tablero() {
+        let mut e = estado();
+        let sin_casilla = Some(Destino { id_mapa: 2, casilla: None });
+        hacer(&mut e, |e| instanciar(e, 1, en(1, 4, 5), false)); // una puesta, para saber qué capa daría
+        hacer(&mut e, |e| instanciar(e, 1, sin_casilla, false));
+        let i = &e.instancias_activas[1];
+        assert_eq!((i.id_mapa, i.coordenadas, i.capa), (Some(2), Coordenada::NoPuesto, 0));
+        // Un mapa que no existe sigue siendo un error
+        assert!(instanciar(&e, 1, Some(Destino { id_mapa: 9, casilla: None }), false).is_err());
+        // Girarla no le quita el mapa
+        hacer(&mut e, |e| rotar(e, 2));
+        let i = &e.instancias_activas[1];
+        assert_eq!((i.id_mapa, i.coordenadas, i.rotacion), (Some(2), Coordenada::NoPuesto, 1));
+        // Ponerla en una casilla del mismo mapa la dibuja y la sube a la capa de arriba
+        hacer(&mut e, |e| mover(e, 2, en(2, 1, 1)));
+        assert_eq!(e.instancias_activas[1].coordenadas, Coordenada::Casilla(Casilla { x: 1, y: 1 }));
+    }
+
+    #[test]
+    fn asignar_a_un_mapa_quita_del_tablero_y_deja_la_instancia_en_ese_mapa() {
+        let mut e = estado();
+        hacer(&mut e, |e| instanciar(e, 1, en(1, 4, 5), false));
+        hacer(&mut e, |e| instanciar(e, 1, None, false));
+        for d in asignar_a_mapa(&e, &[1, 2], 2).unwrap() {
+            e.aplicar_delta(&d);
+        }
+        for i in &e.instancias_activas {
+            assert_eq!((i.id_mapa, i.coordenadas), (Some(2), Coordenada::NoPuesto));
+        }
+        assert!(asignar_a_mapa(&e, &[1], 9).is_err(), "mapa inexistente");
+        assert!(asignar_a_mapa(&e, &[1, 1], 2).is_err(), "repetida");
+        assert!(asignar_a_mapa(&e, &[7], 2).is_err(), "instancia inexistente");
     }
 
     #[test]

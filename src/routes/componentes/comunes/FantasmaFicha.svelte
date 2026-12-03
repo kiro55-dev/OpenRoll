@@ -28,6 +28,7 @@
       return "desde" in a.origen && a.origen.desde === "activas" ? "" : "Quitar del tablero";
     }
     if (a.zona === "banco") return esFicha ? "" : "Eliminar instancia";
+    if (a.zona === "mapa" && a.idMapa !== null) return "Asignar al mapa sin colocar";
     return "";
   });
 </script>

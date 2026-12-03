@@ -78,7 +78,10 @@
   }
 
   function dondeEsta(i: Instancia): string {
-    if (typeof i.coordenadas !== "object" || i.id_mapa === null) return "Sin colocar";
+    if (typeof i.coordenadas !== "object" || i.id_mapa === null) {
+      const asignada = i.id_mapa === null ? null : partida.mapas.find((m) => m.id === i.id_mapa);
+      return asignada ? `Sin colocar en el mapa ${asignada.nombre}` : "Sin colocar";
+    }
     if (i.id_mapa === partida.mapaActual?.id) return "En este mapa";
     const mapa = partida.mapas.find((m) => m.id === i.id_mapa);
     return mapa ? `En el mapa ${mapa.nombre}` : "En otro mapa";

@@ -83,6 +83,31 @@ describe("accionAlSoltar", () => {
   });
 });
 
+describe("soltar sobre la tarjeta de un mapa (lista MAPAS)", () => {
+  const sinCasilla = { id_mapa: 3, casilla: null };
+
+  it("del banco se instancia asignada a ese mapa sin casilla (una o varias)", () => {
+    expect(accionAlSoltar({ entidad: base(7) }, "mapa", null, [], null, false, null, 3)).toEqual({ tipo: "instanciar", idEntidad: 7, destino: sinCasilla });
+    expect(accionAlSoltar({ entidades: [base(7), base(2)] }, "mapa", null, [], null, false, null, 3)).toEqual({
+      tipo: "instanciarVarias", idsEntidades: [7, 2], destino: sinCasilla
+    });
+    // El botón derecho (oculto) también vale
+    expect(accionAlSoltar({ entidad: base(7) }, "mapa", null, [], null, true, null, 3)).toEqual({ tipo: "instanciar", idEntidad: 7, destino: sinCasilla, oculto: true });
+  });
+
+  it("una instancia (o su grupo) sale del tablero y pasa a ese mapa sin colocar", () => {
+    const cogida = instancia(4, 1, { x: 5, y: 5 });
+    expect(accionAlSoltar({ instancia: cogida, desde: "tablero" }, "mapa", null, [], null, false, null, 3)).toEqual({ tipo: "aMapa", ids: [4], idMapa: 3 });
+    expect(accionAlSoltar({ instancia: cogida, desde: "activas" }, "mapa", null, [], null, false, null, 3)).toEqual({ tipo: "aMapa", ids: [4], idMapa: 3 });
+    const grupo = [instancia(2, 1, { x: 1, y: 1 }), cogida];
+    expect(accionAlSoltar({ instancia: cogida, desde: "tablero", grupo }, "mapa", null, [], null, false, null, 3)).toEqual({ tipo: "aMapa", ids: [2, 4], idMapa: 3 });
+  });
+
+  it("sin tarjeta debajo no hace nada", () => {
+    expect(accionAlSoltar({ entidad: base(7) }, "mapa", null)).toBeNull();
+  });
+});
+
 describe("soltar en otra caja de una batalla", () => {
   const deActivas = { instancia: instancia(1, 1, { x: 0, y: 0 }), desde: "activas" as const };
 

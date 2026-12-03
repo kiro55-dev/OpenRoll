@@ -781,8 +781,14 @@ pub fn instanciar_entidades_en(ids: Vec<u16>,
                 Ok(reutilizada.map_or_else(|| tablero::tamano_cuerpo(&e.cuerpo), tablero::lados_instancia))
             })
             .collect::<Result<_, String>>()?;
-        let casillas = tablero::disposicion_en_cuadricula(tablero::Rejilla::de(mapa), d.casilla, &lados);
-        destinos = casillas.into_iter().map(|casilla| Some(instancias::Destino { id_mapa: d.id_mapa, casilla })).collect();
+        destinos = match d.casilla {
+            Some(primera) => tablero::disposicion_en_cuadricula(tablero::Rejilla::de(mapa), primera, &lados)
+                .into_iter()
+                .map(|casilla| Some(instancias::Destino { id_mapa: d.id_mapa, casilla: Some(casilla) }))
+                .collect(),
+            // Asignadas al mapa sin casilla: no hay cuadrícula que repartir
+            None => vec![Some(d); ids.len()],
+        };
     }
 
     let mut creadas = Vec::new();
@@ -807,6 +813,22 @@ pub fn mover_instancia_en(id_instancia: u16, destino: Option<instancias::Destino
     let mut est = state.lock();
     let delta = instancias::mover(&est, id_instancia, destino)?;
     registrar(&mut est, &state.almacen, delta);
+    Ok(())
+}
+
+/// Asigna instancias a un mapa sin casilla (soltarlas sobre su tarjeta de la lista): salen del tablero si estaban en él y siguen
+/// siendo de ese mapa. Solo el host (no está en la lista blanca de los jugadores).
+#[tauri::command]
+pub fn asignar_instancias_a_mapa(ids: Vec<u16>, id_mapa: u16, state: State<'_, AppState>) -> Result<(), String> {
+    asignar_instancias_a_mapa_en(ids, id_mapa, &state)
+}
+
+/// Lo que hace `asignar_instancias_a_mapa`, con el estado ya en la mano.
+pub fn asignar_instancias_a_mapa_en(ids: Vec<u16>, id_mapa: u16, state: &AppState) -> Result<(), String> {
+    let mut est = state.lock();
+    for delta in instancias::asignar_a_mapa(&est, &ids, id_mapa)? {
+        registrar(&mut est, &state.almacen, delta);
+    }
     Ok(())
 }
 
