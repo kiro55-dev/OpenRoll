@@ -13,7 +13,7 @@ use crate::tablero_general::dados::{dividir_comparacion, parsear_comando, tirar_
 use crate::tablero_general::estado::{DeltaPartida, EstadoPartida};
 use crate::tablero_general::jugadores::controla_instancia;
 use crate::tablero_general::modelos::{IdJugador, ID_HOST};
-use crate::tablero_general::modelos::{Batalla, GrupoBatalla};
+use crate::tablero_general::modelos::{Batalla, GrupoBatalla, Instancia};
 use crate::tablero_general::partida::{registrar, registrar_tirada_en, AppState};
 use serde::Deserialize;
 
@@ -112,16 +112,23 @@ pub fn pasar_turno_en(state: &AppState, jugador: IdJugador, id_mapa: u16, id_gru
 // Saneado (se aplica dentro de `aplicar_delta`, así el log siempre da lo mismo)
 // ------------------------------------------------------------------
 
+/// ¿Puede estar en la batalla de `id_mapa`? Las puestas en ese mapa y las que no están puestas en ninguno (`NoPuesto`).
+fn del_mapa_o_sin_colocar(i: &Instancia, id_mapa: u16) -> bool {
+    i.id_mapa == Some(id_mapa) || i.id_mapa.is_none()
+}
+
 /// Deja cada batalla coherente con las instancias: un miembro que ya no existe o ya no está en ese mapa sale; si tenía el turno, pasa
 /// al siguiente (sin sumar vuelta). Un grupo sin miembros se queda sin turno. Una instancia OCULTA no entra sola en la batalla, pero
 /// el host puede meterla en un grupo y seguirá en él; cuando le llegue el turno (o se lo encuentre por quedarse el grupo sin
 /// titular) se activa: deja de estar oculta.
 pub fn sanear(est: &mut EstadoPartida) {
+    // (Con dos mapas en batalla una instancia sin colocar puede estar en el grupo de ambos: la pantalla solo enseña el del mapa abierto.)
     let mut reveladas: Vec<u16> = Vec::new();
     for m in 0..est.mapas.len() {
         let Some(batalla) = est.mapas[m].batalla.clone() else { continue };
         let id_mapa = est.mapas[m].id;
-        let vale = |est: &EstadoPartida, id: u16| est.instancias_activas.iter().any(|i| i.id_instancia == id && i.id_mapa == Some(id_mapa));
+        // Una instancia sin colocar sigue en su grupo (participar no depende de estar puesta en el tablero); una de otro mapa sale
+        let vale = |est: &EstadoPartida, id: u16| est.instancias_activas.iter().any(|i| i.id_instancia == id && del_mapa_o_sin_colocar(i, id_mapa));
         let mut ya_en_un_grupo: Vec<u16> = Vec::new();
         let mut nueva = batalla.clone();
         for g in nueva.grupos.iter_mut() {
@@ -263,16 +270,23 @@ pub fn empezar_con_grupos(state: &AppState, comando: &str, tirada: &str, grupos:
     if est.mapas.iter().find(|m| m.id == id_mapa).ok_or("Ese mapa no existe")?.batalla.is_some() {
         return Err("Ese mapa ya está en batalla: termínala antes con «Terminar»".into());
     }
-    // Las que pueden participar: las del mapa que no están ocultas, en su orden
+    // Las que pueden participar: las no ocultas del mapa y, si el host las elige en un grupo, también las que no están puestas
     let en_orden = ids_en_orden(&est);
-    let a_la_vista: Vec<u16> = en_orden
-        .iter()
-        .copied()
-        .filter(|id| est.instancias_activas.iter().any(|i| i.id_instancia == *id && i.id_mapa == Some(id_mapa) && !i.oculto))
-        .collect();
-    // Los grupos pedidos (o uno solo con todas)
+    let elegibles = |solo_puestas: bool| -> Vec<u16> {
+        en_orden
+            .iter()
+            .copied()
+            .filter(|id| {
+                est.instancias_activas.iter().any(|i| {
+                    i.id_instancia == *id && !i.oculto && if solo_puestas { i.id_mapa == Some(id_mapa) } else { del_mapa_o_sin_colocar(i, id_mapa) }
+                })
+            })
+            .collect()
+    };
+    let a_la_vista = elegibles(false);
+    // Los grupos pedidos (o uno solo con las puestas en el mapa: las que no están puestas no participan por defecto)
     let pedidos: Vec<(String, Vec<u16>)> = match grupos {
-        None => vec![(NOMBRE_GRUPO_UNICO.to_string(), a_la_vista.clone())],
+        None => vec![(NOMBRE_GRUPO_UNICO.to_string(), elegibles(true))],
         Some(gs) => {
             if gs.is_empty() || gs.len() > MAX_GRUPOS_BATALLA {
                 return Err(format!("Una batalla lleva de 1 a {MAX_GRUPOS_BATALLA} grupos"));
@@ -427,8 +441,8 @@ pub fn mover_a_grupo_en(state: &AppState, id_mapa: u16, ids: &[u16], id_grupo: u
         }
         for id in ids {
             // Una oculta sí puede ir a un grupo (el host la arrastra): se activará cuando le toque el turno
-            if !est.instancias_activas.iter().any(|i| i.id_instancia == *id && i.id_mapa == Some(id_mapa)) {
-                return Err("Una de las fichas no está en este mapa".into());
+            if !est.instancias_activas.iter().any(|i| i.id_instancia == *id && del_mapa_o_sin_colocar(i, id_mapa)) {
+                return Err("Una de las instancias está en otro mapa".into());
             }
         }
         if id_grupo != 0 && !b.grupos.iter().any(|g| g.id == id_grupo) {
@@ -638,6 +652,25 @@ mod tests {
     }
 
     #[test]
+    fn una_instancia_sin_colocar_no_entra_sola_pero_se_queda_si_esta_en_un_grupo() {
+        let mut e = estado(&[1, 2], Some(1));
+        // Una nueva sin colocar no entra sola (aunque solo haya un grupo)
+        e.aplicar_delta(&DeltaPartida::InstanciaCreada(inst(9, 9, None)));
+        assert_eq!(grupo(&e).miembros, vec![1, 2]);
+        // La 2 se saca del tablero: sigue en su grupo
+        let mut i2 = e.instancias_activas[1].clone();
+        i2.id_mapa = None;
+        i2.coordenadas = Coordenada::NoPuesto;
+        e.aplicar_delta(&DeltaPartida::InstanciaModificada(i2));
+        assert_eq!(grupo(&e).miembros, vec![1, 2]);
+        // Pero si va a otro mapa, sale
+        let mut i2 = e.instancias_activas[1].clone();
+        i2.id_mapa = Some(5);
+        e.aplicar_delta(&DeltaPartida::InstanciaModificada(i2));
+        assert_eq!(grupo(&e).miembros, vec![1]);
+    }
+
+    #[test]
     fn una_instancia_que_llega_entra_si_solo_hay_un_grupo() {
         let mut e = estado(&[1, 2], Some(1));
         // La 3 ya estaba en el mapa pero no participaba: moverla dentro del mapa no la mete
@@ -798,6 +831,32 @@ mod tests {
         // Un jugador no puede
         let e = ejecutar_comando(&s, 3, "Batalla", ComandoBatalla::Empezar(String::new())).unwrap_err();
         assert!(e.contains("Solo el host"), "{e}");
+    }
+
+    #[test]
+    fn una_instancia_sin_colocar_no_participa_por_defecto_pero_se_puede_meter_en_un_grupo() {
+        let s = partida("batalla_sin_colocar");
+        {
+            let mut est = s.lock();
+            let mut i = inst(6, 5, None);
+            i.coordenadas = Coordenada::NoPuesto;
+            i.base.nombre = "F6".into();
+            est.instancias_activas.push(i);
+        }
+        // Con el comando solo: no participa
+        empezar_en(&s, "Batalla", "").unwrap();
+        assert_eq!(miembros(&s), vec![1, 2, 4]);
+        // A mano sí: se mete en el grupo y se saca de él
+        mover_a_grupo_en(&s, 1, &[6], 1).unwrap();
+        assert_eq!(miembros(&s), vec![1, 2, 4, 6]);
+        mover_a_grupo_en(&s, 1, &[6], 0).unwrap();
+        assert_eq!(miembros(&s), vec![1, 2, 4]);
+        // Una de otro mapa sigue sin valer
+        assert!(mover_a_grupo_en(&s, 1, &[5], 1).is_err());
+        // Y al empezar con grupos elegidos desde la ventana también puede estar
+        terminar_en(&s, "Terminar").unwrap();
+        empezar_con_grupos(&s, "Batalla", "", Some(vec![gi("A", &[1, 6])])).unwrap();
+        assert_eq!(miembros(&s), vec![1, 6]);
     }
 
     #[test]

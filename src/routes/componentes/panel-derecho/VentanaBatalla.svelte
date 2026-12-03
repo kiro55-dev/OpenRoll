@@ -5,7 +5,7 @@
      el host. -->
 <script lang="ts">
   import { ayuda } from "$lib/ajustesVista.svelte";
-  import { estaEnMapa, partida } from "$lib/partida.svelte";
+  import { estaEnMapaOSinColocar, partida } from "$lib/partida.svelte";
   import { invoke } from "$lib/backend";
   import { tiradas } from "$lib/tiradas.svelte";
   import { moverVentana } from "$lib/moverVentana";
@@ -25,12 +25,13 @@
   let porGrupos = $state(false);
   let siguienteClave = 2;
   let grupos = $state<{ clave: number; nombre: string }[]>([{ clave: 1, nombre: "Grupo 1" }]);
-  /** A qué grupo (su clave) va cada ficha; 0 = no participa. Sin entrada, al primero. */
+  /** A qué grupo (su clave) va cada ficha; 0 = no participa. Sin entrada, al primero (las que no están puestas en el mapa, a «No participa»). */
   let asignacion = $state<Record<number, number>>({});
   const MAX_GRUPOS = 10;
-  /** Las fichas que pueden participar: las puestas en este mapa y a la vista, en su orden. */
-  const fichas = $derived(partida.instanciasOrdenadas.filter((i) => estaEnMapa(i, partida.mapaActual?.id) && !i.oculto));
-  const grupoDeFicha = (id: number) => asignacion[id] ?? grupos[0]?.clave ?? 0;
+  /** Las instancias que pueden participar: las puestas en este mapa y las no puestas, a la vista, en su orden. */
+  const fichas = $derived(partida.instanciasOrdenadas.filter((i) => estaEnMapaOSinColocar(i, partida.mapaActual?.id) && !i.oculto));
+  const sinColocar = (id: number) => partida.instancias.some((i) => i.id_instancia === id && i.id_mapa === null);
+  const grupoDeFicha = (id: number) => asignacion[id] ?? (sinColocar(id) ? 0 : (grupos[0]?.clave ?? 0));
 
   /** Las fichas elegidas (Ctrl+clic) para llevarlas juntas, y el arrastre en marcha. */
   let seleccion = $state<number[]>([]);

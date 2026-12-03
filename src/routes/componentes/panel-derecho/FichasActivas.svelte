@@ -44,7 +44,7 @@
     const a = arrastre.actual;
     return a && "instancia" in a.origen && a.origen.desde === "activas" && a.zona === "activas" ? a.origen.instancia.id_instancia : null;
   });
-  // Con «Este mapa» solo las puestas en el tablero del mapa abierto (`data-indice` es la posición en ESTA lista)
+  // Con «Este mapa» las puestas en el tablero del mapa abierto y las no puestas (`data-indice` es la posición en ESTA lista)
   const visuales = $derived.by(() => {
     const lista = partida.instanciasVisibles;
     if (idArrastrada === null || arrastre.actual?.indice == null) return lista;
@@ -129,12 +129,12 @@
     disabled={esJugador || !!batalla}
     data-conserva-foco
     title={ayuda(esJugador
-      ? "Solo ves las fichas puestas en el mapa abierto"
+      ? "Solo ves las instancias puestas en el mapa abierto y las que no están puestas"
       : batalla
-      ? "Este mapa está en batalla: solo se ven las fichas puestas en él"
+      ? "Este mapa está en batalla: solo se ven las instancias puestas en él y las que no están puestas"
       : ajustesVista.soloMapaActual
-      ? "Solo las fichas puestas en el mapa abierto. Pulsa para ver todas"
-      : "Pulsa para ver solo las fichas puestas en el mapa abierto")}
+      ? "Solo las instancias puestas en el mapa abierto y las no puestas. Pulsa para ver todas"
+      : "Pulsa para ver solo las instancias puestas en el mapa abierto (y las no puestas)")}
     onclick={() => ajustesVista.alternarSoloMapaActual()}
   >
     Este mapa

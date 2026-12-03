@@ -1312,6 +1312,15 @@ describe("tarea 29: «Fichas activas» solo del mapa abierto", () => {
     expect(estaEnMapa(i(1, { Casilla: { x: 0, y: 0 } }), null)).toBe(false);
   });
 
+  it("estaEnMapaOSinColocar: las puestas en ese mapa y las no puestas en ninguno (para la batalla)", async () => {
+    const { estaEnMapaOSinColocar } = await import("$lib/partida.svelte");
+    const i = (id_mapa: number | null, coordenadas: any) => ({ id_mapa, coordenadas }) as any;
+    expect(estaEnMapaOSinColocar(i(1, { Casilla: { x: 0, y: 0 } }), 1)).toBe(true);
+    expect(estaEnMapaOSinColocar(i(null, "NoPuesto"), 1)).toBe(true);
+    expect(estaEnMapaOSinColocar(i(2, { Casilla: { x: 0, y: 0 } }), 1)).toBe(false);
+    expect(estaEnMapaOSinColocar(i(null, "NoPuesto"), null)).toBe(false);
+  });
+
   it("reordenarConOcultas: las visibles cambian de orden en sus huecos y las ocultas no se mueven", async () => {
     const { reordenarConOcultas: r } = await import("$lib/partida.svelte");
     // Ocultas: 1 al principio, 3 en medio, 6 al final; visibles 2, 4, 5
@@ -1333,7 +1342,10 @@ describe("tarea 29: «Fichas activas» solo del mapa abierto", () => {
     expect(partida.instanciasVisibles.map((i) => i.id_instancia)).toEqual([2]);
 
     await partida.quitarDelTablero(2);
-    expect(partida.instanciasVisibles).toEqual([]); // las activas sin colocar no están en ningún mapa
+    // Una sin colocar no está en ningún mapa: no se esconde (si no, al sacarla del tablero desaparecería de INSTANCIAS)
+    expect(partida.instanciasVisibles.map((i) => i.id_instancia)).toEqual([2]);
+    await partida.seleccionarMapa(partida.mapas.find((m) => m.id === 1)!);
+    expect(partida.instanciasVisibles.map((i) => i.id_instancia)).toEqual([1, 2]); // y se ve en todos los mapas
     ajustesVista.alternarSoloMapaActual();
   });
 

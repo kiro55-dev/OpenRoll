@@ -436,6 +436,11 @@ export function estaEnMapa(instancia: Instancia, idMapa: number | null | undefin
   return idMapa != null && instancia.id_mapa === idMapa && typeof instancia.coordenadas === "object";
 }
 
+/** ¿Puede estar en la batalla del mapa `idMapa`? Las puestas en su tablero y las que no están puestas en ninguno (`NoPuesto`). */
+export function estaEnMapaOSinColocar(instancia: Instancia, idMapa: number | null | undefined): boolean {
+  return estaEnMapa(instancia, idMapa) || (idMapa != null && instancia.id_mapa === null && instancia.coordenadas === "NoPuesto");
+}
+
 /**
  * Orden completo de «Fichas activas» tras reordenar solo las que se ven (con el filtro de mapa puesto):
  * las visibles se reparten, en su orden nuevo, por los huecos que ya ocupaban, y las ocultas no se mueven.
@@ -479,12 +484,14 @@ class Partida {
 
   /** «Fichas activas» de arriba abajo. */
   instanciasOrdenadas = $derived([...this.instancias].sort((a, b) => a.orden - b.orden || a.id_instancia - b.id_instancia));
-  /** Las que enseña «Fichas activas»: todas, o con el filtro «Este mapa» (ver `ajustesVista`) solo las puestas
-   *  en el tablero del mapa abierto. En un mapa en batalla el filtro es obligatorio (el botón se bloquea). A un jugador solo le llega lo que puede ver, así que el filtro es el mismo. */
+  /** Las que enseña INSTANCIAS: todas, o con el filtro «Este mapa» (ver `ajustesVista`) las puestas en el tablero del mapa abierto
+   *  Y las que no están puestas en ninguno (solo se esconden las puestas en OTRO mapa: una sin colocar no pertenece a ningún mapa, y si
+   *  se filtrara, al soltar una ficha en INSTANCIAS o quitarla del tablero desaparecería de la lista). En un mapa en batalla el filtro
+   *  es obligatorio (el botón se bloquea) y las sin colocar caen en «No participa» o en su grupo. A un jugador solo le llega lo que puede ver, así que el filtro es el mismo. */
   instanciasVisibles = $derived.by(() => {
     const batalla = this.mapaActual?.batalla;
     if (!ajustesVista.soloMapaActual && !batalla) return this.instanciasOrdenadas;
-    const delMapa = this.instanciasOrdenadas.filter((i) => estaEnMapa(i, this.mapaActual?.id));
+    const delMapa = this.instanciasOrdenadas.filter((i) => estaEnMapaOSinColocar(i, this.mapaActual?.id));
     // En batalla, en el orden de las cajas (grupo a grupo): así las posiciones de la lista que se reordena coinciden con lo que se ve
     return batalla ? ordenarPorGrupos(delMapa, batalla) : delMapa;
   });
