@@ -9,7 +9,18 @@ import { esJugador } from "$lib/modo";
 import { importarImagen, urlDeImagen } from "$lib/imagenes";
 import { partida, type DefinicionParametro, type DefinicionVariable, type Entidad, type GrupoVariables } from "$lib/partida.svelte";
 import { encuadreCentrado } from "$lib/recorteFoto";
-import { MIME_FOTO, datosDePlantilla, generarPlantilla, leerPlantilla, type ArchivoPlantilla, type FotoPlantilla, type PlantillaLeida } from "$lib/plantillaFicha";
+import {
+  MAX_BYTES_IMAGENES_PLANTILLA,
+  MAX_IMAGENES_PLANTILLA,
+  MIME_FOTO,
+  datosDePlantilla,
+  generarPlantilla,
+  leerPlantilla,
+  type ArchivoPlantilla,
+  type FotoPlantilla,
+  type ImagenPlantilla,
+  type PlantillaLeida
+} from "$lib/plantillaFicha";
 import { macros } from "$lib/macros.svelte";
 
 /** La huella del conjunto en uso (la calcula Rust; un jugador la recibe en su vista). `null` si no se pudo leer. */
@@ -56,13 +67,58 @@ async function fotoDe(entidad: Entidad): Promise<FotoPlantilla | null> {
   }
 }
 
+/** Las imágenes adjuntas que lleva una plantilla y las que no cupieron (nombres, para que al importar se conserven). */
+export interface ImagenesParaPlantilla {
+  imagenes: ImagenPlantilla[];
+  omitidas: string[];
+}
+
+/**
+ * Las imágenes adjuntas de una ficha (`rutas`: las de su carpeta, en orden) para meterlas ENTERAS en la plantilla. Solo caben las rasterizadas
+ * (png, jpg, webp, gif, bmp), hasta `MAX_IMAGENES_PLANTILLA` y `MAX_BYTES_IMAGENES_PLANTILLA` en total; el resto (SVG, AVIF, las que pasan del
+ * tope o no se pueden leer) va a `omitidas` y al importar no se tocan.
+ */
+export async function imagenesDeAdjuntos(rutas: string[]): Promise<ImagenesParaPlantilla> {
+  const imagenes: ImagenPlantilla[] = [];
+  const omitidas: string[] = [];
+  let total = 0;
+  for (const ruta of rutas) {
+    const nombre = ruta.split(/[/\\]/).pop() ?? ruta;
+    const ext = /\.([a-z0-9]+)$/i.exec(nombre)?.[1].toLowerCase() ?? "";
+    const mime = MIME_POR_EXTENSION[ext];
+    if (!mime || !(mime in MIME_FOTO) || imagenes.length >= MAX_IMAGENES_PLANTILLA) {
+      omitidas.push(nombre);
+      continue;
+    }
+    try {
+      const respuesta = await fetch(urlDeImagen(ruta));
+      if (!respuesta.ok) throw new Error("no se pudo leer");
+      const blob = await respuesta.blob();
+      if (total + blob.size > MAX_BYTES_IMAGENES_PLANTILLA) {
+        omitidas.push(nombre);
+        continue;
+      }
+      total += blob.size;
+      imagenes.push({ original: nombre, nombre, mime, datos: await base64DeBlob(blob) });
+    } catch {
+      omitidas.push(nombre);
+    }
+  }
+  return { imagenes, omitidas };
+}
+
 const nombreDeArchivo = (nombre: string) => nombre.replace(/[\\/:*?"<>|]+/g, "_").trim() || "ficha";
 
 /**
  * Exporta la plantilla: en blanco (`entidad` null, con el conjunto en uso) o con los datos de una ficha (lo que tiene ahora en el
  * editor, sin guardar incluido) y su foto. `idFicha`: la ficha de la que sale (null si es nueva sin guardar). `true` si se guardó.
  */
-export async function exportarPlantilla(entidad: Entidad | null, idFicha: number | null = null, archivos: ArchivoPlantilla[] = []): Promise<boolean> {
+export async function exportarPlantilla(
+  entidad: Entidad | null,
+  idFicha: number | null = null,
+  archivos: ArchivoPlantilla[] = [],
+  imagenes: ImagenesParaPlantilla | null = null
+): Promise<boolean> {
   // El conjunto entero va dentro (para importarlo desde la plantilla), igual para el host y para un jugador (este se lo pide al host).
   // Sus macros generales, solo en la plantilla de los parámetros (en blanco): la de una ficha las lleva aparte, en `macros`, junto a las suyas
   const conjunto = await invoke<
@@ -92,7 +148,10 @@ export async function exportarPlantilla(entidad: Entidad | null, idFicha: number
     // aún no tiene ninguna puesta, pero lleva las generales igual
     macros: entidad ? await macros.deFicha(idFicha, codigoGenerales) : [],
     // En blanco, la plantilla trae los .txt con los que nace toda ficha del conjunto; de una ficha, los suyos
-    archivos: entidad ? archivos : partida.archivosTextoDefecto.map((a) => ({ original: null, nombre: `${a.nombre}.txt`, contenido: a.contenido }))
+    archivos: entidad ? archivos : partida.archivosTextoDefecto.map((a) => ({ original: null, nombre: `${a.nombre}.txt`, contenido: a.contenido })),
+    // Las imágenes adjuntas solo viajan en la plantilla de una ficha (sin ellas, al importar no se toca ninguna)
+    imagenes: entidad ? imagenes?.imagenes : undefined,
+    imagenesOmitidas: entidad ? imagenes?.omitidas : undefined
   });
   const html = generarPlantilla(datos);
   const nombre = `${nombreDeArchivo(entidad ? entidad.nombre : datos.conjunto || "Ficha")}.html`;

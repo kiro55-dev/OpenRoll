@@ -1741,7 +1741,7 @@ mod tests {
         let json = state.raiz.join("conjunto.json");
         std::fs::write(&json, "{}").unwrap();
         assert!(importar_conjunto_en(json.to_str().unwrap(), &state).is_err(), "ya no se importan archivos .json");
-        std::fs::write(&mala, vec![b' '; 17 * 1024 * 1024]).unwrap();
+        std::fs::write(&mala, vec![b' '; 25 * 1024 * 1024]).unwrap();
         assert!(importar_conjunto_en(mala.to_str().unwrap(), &state).unwrap_err().contains("MB"));
         assert!(importar_conjunto_en(state.raiz.join("no_existe.html").to_str().unwrap(), &state).is_err());
         assert_eq!(state.lock().conjuntos_parametros.len(), tras);

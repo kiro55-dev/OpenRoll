@@ -10,8 +10,9 @@ import type { RestriccionJugadores, AsociacionMacro, DefinicionParametro, Defini
  *  13: grupos de variables (`grupos_variables`; derivadas con `bases`/`opcionales`; `ValorVariable.opcionales`).
  *  15: parámetros visuales como fuente de una derivada (`parametros`/`parametros_opcionales`, `parametros_marcados`).
  *  16: modo batalla (`Mapa.batalla`, la acción `pasar_turno`) y la visión de las fichas (`Entidad.vision`).
- *  18: macros (`macros` y `asociaciones_macro` en la vista y sus acciones) y tiradas privadas de un jugador. */
-export const VERSION_PROTOCOLO = 18;
+ *  18: macros (`macros` y `asociaciones_macro` en la vista y sus acciones) y tiradas privadas de un jugador.
+ *  19: imágenes adjuntas a una ficha (la acción `adjuntar_imagen`; las de `archivos/entidad_<id>/` se piden por la conexión). */
+export const VERSION_PROTOCOLO = 19;
 
 export interface Jugador {
   id: number;

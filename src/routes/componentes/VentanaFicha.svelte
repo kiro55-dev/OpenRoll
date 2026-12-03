@@ -96,8 +96,20 @@
 
   // Un jugador suelta el archivo desde su navegador (en el host lo hace Tauri con rutas)
   function alSoltarEnElNavegador(e: DragEvent) {
-    const archivo = e.dataTransfer?.files?.[0];
-    if (!esJugador || !archivo || !esArchivoPlantilla(archivo.name)) return;
+    const archivos = [...(e.dataTransfer?.files ?? [])];
+    if (!esJugador || archivos.length === 0) return;
+    // Imágenes soltadas sobre los archivos de la ficha: se suben y se adjuntan (el host las convierte a WebP)
+    if ((e.target as HTMLElement | null)?.closest?.(".zona-archivos")) {
+      const imagenes = archivos.filter((f) => esImagen(f.name, "mapa"));
+      if (imagenes.length > 0) {
+        e.preventDefault();
+        e.stopPropagation();
+        void editor.adjuntarImagenesDeNavegador(imagenes);
+        return;
+      }
+    }
+    const archivo = archivos[0];
+    if (!esArchivoPlantilla(archivo.name)) return;
     e.preventDefault();
     e.stopPropagation();
     void soltarPlantilla(archivo);
@@ -121,7 +133,7 @@
     if (exportando) return;
     exportando = true;
     try {
-      await exportarPlantilla(editor.entidadParaPlantilla(), editor.esBorrador ? null : ficha.id, await editor.archivosParaPlantilla());
+      await exportarPlantilla(editor.entidadParaPlantilla(), editor.esBorrador ? null : ficha.id, await editor.archivosParaPlantilla(), await editor.imagenesParaPlantilla());
     } catch (err) {
       partida.errorEditor = `No se pudo exportar la plantilla: ${err instanceof Error ? err.message : String(err)}`;
     } finally {

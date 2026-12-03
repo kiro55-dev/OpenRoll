@@ -409,6 +409,81 @@ describe("cuerpo", () => {
   });
 });
 
+describe("imágenes adjuntas de una plantilla", () => {
+  type Img = { original: string | null; nombre: string; mime: string; datos: string };
+  const plantilla = (imagenes: Img[] | null, omitidas: string[] = []) =>
+    ({
+      conjunto: "", id_ficha: null, plantilla_id: null, foto: null, archivos: null, imagenes, imagenesOmitidas: omitidas,
+      ficha: { nombre: "Orco", tipo: "Enemigo", cuerpo: [1, 1], vision: 0, parametros: [], variables: [] },
+      nombresVariables: new Map(), nombresParametros: new Map()
+    }) as any;
+  const base = () => entidad({ archivos_adjuntos: [DIR + "a.txt", DIR + "mapa.webp", DIR + "retrato.webp", DIR + "logo.svg"] });
+  const png = (original: string | null, nombre: string): Img => ({ original, nombre, mime: "image/png", datos: "AAAA" });
+
+  it("renombra, crea y quita; los .txt y las que la plantilla no pudo llevar no se tocan", async () => {
+    const ed = await nuevoEditor(base());
+    respuestas.adjuntar_imagen_base64 = (a) => ({ ruta: DIR + a.nombre });
+    await ed.aplicarPlantilla(plantilla([png("mapa.webp", "plano.png"), png(null, "nueva.png")], ["logo.svg"]));
+    // mapa.webp se renombra (conserva su extensión); nueva.png se crea; retrato.webp ya no está: se quita; logo.svg se conserva
+    expect(llamadasA("renombrar_archivo_adjunto").map((a) => [a.adjunto.ruta, a.nuevoNombre])).toEqual([[DIR + "mapa.webp", "plano.png"]]);
+    expect(llamadasA("adjuntar_imagen_base64").map((a) => [a.nombre, a.datos])).toEqual([["nueva.png", "AAAA"]]);
+    expect(ed.adjuntos).toEqual([DIR + "a.txt", DIR + "plano.png", DIR + "logo.svg", DIR + "nueva.png"]);
+    expect(ed.avisosPlantilla).toEqual([]);
+  });
+
+  it("importar otra vez la misma plantilla no vuelve a renombrar ni a crear nada", async () => {
+    const ed = await nuevoEditor(base());
+    respuestas.adjuntar_imagen_base64 = (a) => ({ ruta: DIR + a.nombre });
+    const p = plantilla([png("mapa.webp", "plano.png"), png(null, "nueva.png")], ["logo.svg"]);
+    await ed.aplicarPlantilla(p);
+    const renombres = llamadasA("renombrar_archivo_adjunto").length;
+    const creadas = llamadasA("adjuntar_imagen_base64").length;
+    await ed.aplicarPlantilla(p);
+    expect(llamadasA("renombrar_archivo_adjunto")).toHaveLength(renombres);
+    expect(llamadasA("adjuntar_imagen_base64")).toHaveLength(creadas);
+    expect(ed.adjuntos).toEqual([DIR + "a.txt", DIR + "plano.png", DIR + "logo.svg", DIR + "nueva.png"]);
+  });
+
+  it("una plantilla sin imágenes no toca ninguna; una con la lista vacía quita todas (y deja los .txt)", async () => {
+    const ed = await nuevoEditor(base());
+    await ed.aplicarPlantilla(plantilla(null));
+    expect(ed.adjuntos).toEqual([DIR + "a.txt", DIR + "mapa.webp", DIR + "retrato.webp", DIR + "logo.svg"]);
+
+    const ed2 = await nuevoEditor(base());
+    await ed2.aplicarPlantilla(plantilla([]));
+    expect(ed2.adjuntos).toEqual([DIR + "a.txt"]);
+  });
+
+  it("si no se puede añadir una imagen se avisa y el resto sigue", async () => {
+    const ed = await nuevoEditor(base());
+    respuestas.adjuntar_imagen_base64 = (a) => {
+      if (a.nombre === "mala.png") throw "Una ficha no puede tener más de 10 imágenes";
+      return { ruta: DIR + a.nombre };
+    };
+    await ed.aplicarPlantilla(plantilla([png("mapa.webp", "mapa.webp"), png(null, "mala.png"), png(null, "buena.png")], ["logo.svg"]));
+    expect(ed.avisosPlantilla).toHaveLength(1);
+    expect(ed.avisosPlantilla[0]).toContain("mala.png");
+    expect(ed.adjuntos).toContain(DIR + "buena.png");
+  });
+
+  it("al exportar, lo que no es una imagen que quepa (SVG, o que no se puede leer) va a las omitidas", async () => {
+    const ed = await nuevoEditor(base());
+    vi.stubGlobal("fetch", async () => {
+      throw new Error("sin red en el test");
+    });
+    const r = await ed.imagenesParaPlantilla();
+    vi.unstubAllGlobals();
+    expect(r.imagenes).toEqual([]);
+    expect(r.omitidas).toEqual(["mapa.webp", "retrato.webp", "logo.svg"]);
+  });
+
+  it("el visor enseña como imagen lo que lo es y un .txt no", async () => {
+    const { esImagenAdjunta } = await import("$lib/editorFicha.svelte");
+    for (const ok of ["a/b/x.webp", "x.PNG", "x.jpeg", "x.gif", "x.bmp", "x.svg", "x.avif"]) expect(esImagenAdjunta(ok), ok).toBe(true);
+    for (const no of ["x.txt", "x.pdf", "x.png.txt", "", null, undefined]) expect(esImagenAdjunta(no), String(no)).toBe(false);
+  });
+});
+
 describe("archivos de texto de una plantilla", () => {
   const plantilla = (archivos: { original: string | null; nombre: string; contenido: string }[] | null) =>
     ({

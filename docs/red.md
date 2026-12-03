@@ -178,7 +178,9 @@ https://kiro55-dev.github.io/OpenRoll/#t=…&s=…&k=…
   solo del host nunca salen.
 - **El chat de tiradas** (fase 2) solo aceptará tiradas: el comando viaja como texto, el host lo interpreta con
   `parsear_comando` y el desglose lo forma Rust con números; además el front lo pinta con `desgloseSeguro`.
-- **Adjuntos de jugadores** (fase 2): solo `.txt` (`adjunto_permitido_a_jugador`). PDF prohibidos.
+- **Adjuntos de jugadores** (fase 2): `.txt` e imágenes raster (`adjunto_permitido_a_jugador`; las imágenes solo con
+  `AdjuntarImagen`, protocolo 19: se sube con `SubirImagen`, el host la convierte a WebP q90 en
+  `archivos/entidad_<id>/` y libera la subida). PDF prohibidos.
 - **Topes contra el abuso** (quien tenga el enlace no puede romper la partida ni llenar el disco del host):
   - Altas: máximo `MAX_JUGADORES` (32) en la partida; como mucho `MAX_SIN_IDENTIFICAR` (16) conexiones a la
     vez sin ser nadie, con 180 s para escribir el nombre.
@@ -190,7 +192,9 @@ https://kiro55-dev.github.io/OpenRoll/#t=…&s=…&k=…
   - Archivos: máximo `MAX_ADJUNTOS_JUGADOR` (20, el mismo `MAX_ARCHIVOS_TEXTO` de toda ficha) archivos y 2 MiB por
     carpeta de ficha con lo que crea un jugador, y cada .txt ≤ `MAX_TEXTO_JUGADOR` (100 000 caracteres, contados como
     caracteres y no como bytes); en cualquier ficha, nombre ≤ 100 caracteres, texto de parámetro ≤ 2000, ≤ 50 adjuntos
-    sin repetir y ≤ 20 de ellos .txt (`validar_entidad`).
+    sin repetir y ≤ 20 de ellos .txt (`validar_entidad`). Las imágenes adjuntas llevan su tope aparte: ≤
+    `MAX_IMAGENES_JUGADOR` (10) y `MAX_BYTES_IMAGENES_JUGADOR` (16 MiB) por carpeta de ficha (`cabe_imagen_en_carpeta`);
+    los 20 / 2 MiB de arriba cuentan solo `.txt`.
   - Imágenes subidas: ≤ 8 MiB, ≤ 8192 px por lado y ≤ 40 Mpx (una «bomba» de pocos MB colgaría a quien la abra);
     la miniatura propia de una ficha, WebP de ≤ 512 px. Las subidas que ninguna ficha usa se borran al cerrar la
     sala, al expulsar al jugador y al generar enlace nuevo (`recursos::descartar`, nunca borra lo que se usa).
@@ -269,7 +273,7 @@ su pantalla relee. Las peticiones de un jugador se ejecutan **en orden**, una a 
 - **Permisos** (`permitida`, pura y con tests, sobre `jugadores.rs`): solo sus fichas (`Entidad.propietarios`) e
   instancias; solo llevar fichas a mapas **compartidos** (el host no tiene este límite: puede llevar cualquier
   ficha a cualquier mapa); de su ficha no puede cambiar de quién es, su zona ni si es única (`cambio_permitido`);
-  la foto solo si la ha subido él; los adjuntos nuevos, solo `.txt` en `archivos/entidad_<id>/`.
+  la foto solo si la ha subido él; los adjuntos nuevos, solo `.txt` o imágenes (estas por `AdjuntarImagen`, con una ruta que él subió) en `archivos/entidad_<id>/`.
 - **Se ejecuta con la misma función que el comando del host.** Cada comando de la lista blanca tiene su
   `xxx_en(…, &AppState)` en `partida.rs` (el comando de Tauri solo la llama): así hay una sola regla y se prueba
   sin Tauri. Al añadir una acción nueva: variante en `Peticion`, caso en `permitida`, caso en `ejecutar_en`,
@@ -287,6 +291,8 @@ su pantalla relee. Las peticiones de un jugador se ejecutan **en orden**, una a 
 - **Grupos de variables (protocolo 13).** `VistaJugador.grupos_variables` / `Cambios.grupos_variables` (la lista entera si
   cambia); `DefinicionVariable` lleva `grupo`, `bases` y `opcionales`, y `ValorVariable.opcionales` los checks de una
   ficha (solo llegan a host y propietarios, como los valores). Definir grupos y variables sigue siendo solo del host.
+- **Imágenes adjuntas (protocolo 19).** Acción nueva `AdjuntarImagen { entidad, ruta, nombre }`; `/imagen` y `PedirImagen` sirven
+  `archivos/…` solo si es imagen, y solo a quien la ve (`recurso_visible_para`).
 - **Macros (protocolo 18).** `VistaJugador.macros` (las suyas con código; las demás asociadas a lo suyo, solo nombre y tipo, sin
   código) y `VistaJugador.asociaciones_macro` (las de sus fichas e instancias), enteras en `Cambios` cuando cambian. Acciones de la
   lista blanca: `validar_macro` (solo comprueba, no cambia nada), `guardar_macro` / `borrar_macro` (las suyas), `asociar_macro` (una

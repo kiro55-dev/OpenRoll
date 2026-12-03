@@ -44,7 +44,14 @@ pub fn localizar(red: &Red, jugador: IdJugador, ruta: &str, mini: Option<&str>) 
         Some(t) => miniaturas::asegurar(&dir, ruta, t).ok()?.unwrap_or_else(|| ruta.to_string()),
         None => ruta.to_string(),
     };
-    let camino = archivos::ruta_segura(&dir, &final_, &["imagenes", "miniaturas"]).ok()?;
+    // Una imagen ADJUNTA a una ficha (`archivos/entidad_<id>/…`, solo las del propietario: `recurso_visible_para`): nunca sale por
+    // aquí un .txt ni otro archivo, solo lo que es de verdad una imagen por su extensión
+    let prefijos: &[&str] = if final_.starts_with("archivos/") && tipo_mime(&final_) != "application/octet-stream" {
+        &["archivos"]
+    } else {
+        &["imagenes", "miniaturas"]
+    };
+    let camino = archivos::ruta_segura(&dir, &final_, prefijos).ok()?;
     camino.is_file().then(|| (camino, tipo_mime(&final_)))
 }
 

@@ -26,7 +26,7 @@ pub enum Uso {
 
 const EXTENSIONES_MAPA: [&str; 6] = ["png", "jpg", "jpeg", "webp", "gif", "bmp"];
 const EXTENSIONES_FICHA: [&str; 8] = ["png", "jpg", "jpeg", "webp", "gif", "bmp", "avif", "svg"];
-const MAX_BYTES: u64 = 100 * 1024 * 1024; // 100 MB
+pub(crate) const MAX_BYTES: u64 = 100 * 1024 * 1024; // 100 MB
 
 impl Uso {
     fn extensiones(self) -> &'static [&'static str] {
@@ -73,13 +73,33 @@ fn webp_sin_perdidas(bytes: &[u8]) -> bool {
 /// (no decodifica, demasiado grande para WebP...): entonces se guarda el original.
 fn mapa_a_webp(origen: &Path) -> Option<(Vec<u8>, image::DynamicImage)> {
     let imagen = crate::tablero_general::miniaturas::decodificar(origen)?;
+    let webp = imagen_a_webp(&imagen)?;
+    Some((webp, imagen))
+}
+
+/// Una imagen ya decodificada, codificada como WebP con pérdida a `CALIDAD_WEBP_MAPA`. `None` si no cabe en WebP.
+fn imagen_a_webp(imagen: &image::DynamicImage) -> Option<Vec<u8>> {
     let rgba = imagen.to_rgba8();
     let (ancho, alto) = rgba.dimensions();
     if ancho == 0 || alto == 0 || ancho > MAX_LADO_WEBP || alto > MAX_LADO_WEBP {
         return None;
     }
-    let webp = webp::Encoder::from_rgba(rgba.as_raw(), ancho, alto).encode(CALIDAD_WEBP_MAPA).to_vec();
-    Some((webp, imagen))
+    Some(webp::Encoder::from_rgba(rgba.as_raw(), ancho, alto).encode(CALIDAD_WEBP_MAPA).to_vec())
+}
+
+/// ¿Una imagen adjunta de esta extensión se convierte a WebP? (Los GIF no, para no perder la animación; SVG y AVIF tampoco:
+/// no se pueden decodificar aquí.)
+pub fn es_convertible_a_adjunto(ext: &str) -> bool {
+    matches!(ext.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "bmp" | "webp")
+}
+
+/// Para el adjunto de una ficha: la imagen (con la extensión `ext`) como WebP q90. `None` si debe guardarse tal cual: formato que no se
+/// convierte, un WebP que ya es con pérdidas (recomprimirlo perdería calidad dos veces) o una imagen que no se puede convertir.
+pub fn adjunto_a_webp(bytes: &[u8], ext: &str) -> Option<Vec<u8>> {
+    if !es_convertible_a_adjunto(ext) || (ext.eq_ignore_ascii_case("webp") && !webp_sin_perdidas(bytes)) {
+        return None;
+    }
+    imagen_a_webp(&crate::tablero_general::miniaturas::decodificar_bytes(bytes)?)
 }
 
 /// Copia `origen` a `<dir_datos>/imagenes/` y devuelve la ruta relativa para guardar en el mapa.
@@ -160,6 +180,13 @@ pub fn dimensiones_de_bytes(bytes: &[u8]) -> Option<(u32, u32)> {
 /// La foto de una ficha que SUBE un jugador desde su navegador (no hay ruta del disco del host). Solo imágenes
 /// rasterizadas (nada de SVG, que puede llevar scripts) y cuyo contenido sea de verdad una imagen de ese tipo.
 pub fn importar_bytes(dir_datos: &Path, bytes: &[u8], extension: &str) -> Result<String, String> {
+    let ext = validar_bytes(bytes, extension)?;
+    guardar_imagen(dir_datos, bytes, &ext)
+}
+
+/// Comprueba una imagen que llega en memoria (de un jugador o de una plantilla: entrada NO fiable) y devuelve su extensión en
+/// minúsculas: raster de los de siempre, su contenido es de verdad de ese tipo, pesa ≤ `MAX_BYTES_SUBIDA` y sus medidas no son una «bomba».
+pub fn validar_bytes(bytes: &[u8], extension: &str) -> Result<String, String> {
     let ext = extension.to_ascii_lowercase();
     if !EXTENSIONES_MAPA.contains(&ext.as_str()) {
         return Err("Formato de imagen no admitido (png, jpg, webp, gif o bmp)".into());
@@ -187,7 +214,7 @@ pub fn importar_bytes(dir_datos: &Path, bytes: &[u8], extension: &str) -> Result
     if ancho == 0 || alto == 0 || ancho > MAX_LADO_SUBIDA || alto > MAX_LADO_SUBIDA || u64::from(ancho) * u64::from(alto) > MAX_PIXELES_SUBIDA {
         return Err(format!("La imagen es demasiado grande (máximo {MAX_LADO_SUBIDA}×{MAX_LADO_SUBIDA} píxeles)"));
     }
-    guardar_imagen(dir_datos, bytes, &ext)
+    Ok(ext)
 }
 
 /// Tamaño en píxeles de una imagen ya importada (`ruta` relativa, "imagenes/..."). Solo lee la

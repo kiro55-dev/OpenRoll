@@ -109,7 +109,15 @@ pub(crate) fn guardar_desde_imagen(dir_datos: &Path, rel: &str, tipo: Tipo, imag
 
 /// Decodifica respetando la orientación EXIF (las fotos de móvil), como hace el navegador con la original.
 pub(crate) fn decodificar(ruta: &Path) -> Option<DynamicImage> {
-    let mut lector = ImageReader::open(ruta).ok()?.with_guessed_format().ok()?;
+    decodificar_lector(ImageReader::open(ruta).ok()?.with_guessed_format().ok()?)
+}
+
+/// Lo mismo que `decodificar`, con la imagen ya en memoria (lo que sube un jugador o trae una plantilla).
+pub(crate) fn decodificar_bytes(bytes: &[u8]) -> Option<DynamicImage> {
+    decodificar_lector(ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?)
+}
+
+fn decodificar_lector<R: std::io::BufRead + std::io::Seek>(mut lector: ImageReader<R>) -> Option<DynamicImage> {
     // Topes explícitos: una imagen gigantesca no se reduce (se usa la original) en vez de reservar gigas
     let mut limites = image::Limits::default();
     limites.max_image_width = Some(16384);

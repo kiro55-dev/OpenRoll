@@ -115,6 +115,7 @@ export const PETICIONES = new Set([
   "leer_archivo_texto",
   "guardar_archivo_texto",
   "crear_documento_texto",
+  "adjuntar_imagen",
   "renombrar_archivo_adjunto",
   "descartar_archivos_borrador",
   "avisar_tablero",

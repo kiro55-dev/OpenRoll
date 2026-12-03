@@ -40,7 +40,8 @@ use crate::tablero_general::tablero::AvisoTablero;
 /// 17: fórmulas individuales por entrada de una derivada (`DefinicionVariable.formulas_entradas`).
 /// 18: macros (`macros` y `asociaciones_macro` en la vista y sus acciones), tiradas privadas de un jugador (las ve él y el host) y la
 ///     huella del conjunto de parámetros (`huella_conjunto` en la vista).
-pub const VERSION_PROTOCOLO: u32 = 18;
+/// 19: imágenes adjuntas a una ficha (la acción `adjuntar_imagen`; el jugador pide por la conexión las de `archivos/entidad_<id>/`).
+pub const VERSION_PROTOCOLO: u32 = 19;
 
 /// Primer byte de un trozo binario: de una imagen que baja (host → jugador) o que sube (jugador → host).
 pub const TROZO_BAJADA: u8 = 1;

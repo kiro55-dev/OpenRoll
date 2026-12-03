@@ -23,7 +23,8 @@ use crate::tablero_general::dados::tirar_dado_de;
 use crate::tablero_general::estado::EstadoPartida;
 use crate::tablero_general::instancias::Destino;
 use crate::tablero_general::jugadores::{
-    adjunto_permitido_a_jugador, cambio_permitido, controla_entidad, controla_instancia, MAX_TEXTO_JUGADOR,
+    adjunto_permitido_a_jugador, cambio_permitido, controla_entidad, controla_instancia, imagen_permitida_a_jugador,
+    texto_permitido_a_jugador, MAX_TEXTO_JUGADOR,
 };
 use crate::tablero_general::modelos::{normalizar_parametros, ArchivoAdjunto, Entidad, IdJugador, ID_HOST};
 use crate::tablero_general::partida::{self, AppState};
@@ -43,16 +44,32 @@ pub const MAX_INSTANCIAS_PROPIAS: usize = 30;
 /// podría llenar el disco del host creando .txt sin fin).
 pub const MAX_ADJUNTOS_JUGADOR: usize = archivos::MAX_ARCHIVOS_TEXTO;
 pub const MAX_BYTES_ADJUNTOS_JUGADOR: u64 = 2 * 1024 * 1024;
+/// Lo mismo para las IMÁGENES que adjunta un jugador a una ficha (se cuentan aparte de los .txt): cuántas y cuánto ocupan en total
+/// (ya convertidas a WebP; una subida es de ≤ 8 MiB).
+pub const MAX_IMAGENES_JUGADOR: usize = 10;
+pub const MAX_BYTES_IMAGENES_JUGADOR: u64 = 16 * 1024 * 1024;
 
-/// Si en la carpeta de la ficha `id` cabe un archivo más (`nuevo`) o, con `reemplaza`, ese archivo con
-/// `bytes` bytes en vez de lo que tenía.
+/// Si en la carpeta de la ficha `id` cabe un archivo de texto más (`nuevo`) o, con `reemplaza`, ese archivo con
+/// `bytes` bytes en vez de lo que tenía. Solo cuenta los .txt (las imágenes tienen su propio tope).
 fn cabe_en_carpeta(state: &AppState, id: u16, reemplaza: Option<&str>, bytes: usize) -> Result<(), String> {
-    let (n, ocupado) = archivos::uso_carpeta_entidad(&state.almacen.dir(), id, reemplaza);
+    let (n, ocupado) = archivos::uso_carpeta_entidad(&state.almacen.dir(), id, reemplaza, texto_permitido_a_jugador);
     if reemplaza.is_none() && n >= MAX_ADJUNTOS_JUGADOR {
         return Err(format!("Una ficha no puede tener más de {MAX_ADJUNTOS_JUGADOR} archivos"));
     }
     if ocupado + bytes as u64 > MAX_BYTES_ADJUNTOS_JUGADOR {
         return Err("Los archivos de esta ficha ocupan demasiado".into());
+    }
+    Ok(())
+}
+
+/// Si en la carpeta de la ficha `id` cabe una imagen más de `bytes` bytes.
+fn cabe_imagen_en_carpeta(state: &AppState, id: u16, bytes: usize) -> Result<(), String> {
+    let (n, ocupado) = archivos::uso_carpeta_entidad(&state.almacen.dir(), id, None, imagen_permitida_a_jugador);
+    if n >= MAX_IMAGENES_JUGADOR {
+        return Err(format!("Una ficha no puede tener más de {MAX_IMAGENES_JUGADOR} imágenes"));
+    }
+    if ocupado + bytes as u64 > MAX_BYTES_IMAGENES_JUGADOR {
+        return Err("Las imágenes de esta ficha ocupan demasiado".into());
     }
     Ok(())
 }
@@ -103,6 +120,9 @@ pub enum Peticion {
     LeerArchivoTexto { ruta_relativa: String },
     GuardarArchivoTexto { adjunto: ArchivoAdjunto, contenido: String },
     CrearDocumentoTexto { entidad: Entidad },
+    /// Adjunta a una ficha suya una imagen que ya subió él (`SubirImagen`, `ruta` = "imagenes/…"): el host la convierte a WebP, la guarda
+    /// en la carpeta de la ficha (con `nombre` como sugerencia) y suelta la subida.
+    AdjuntarImagen { entidad: Entidad, ruta: String, nombre: String },
     RenombrarArchivoAdjunto { adjunto: ArchivoAdjunto, nuevo_nombre: String },
     DescartarArchivosBorrador { rutas: Vec<String> },
     AvisarTablero { aviso: AvisoTablero },
@@ -185,9 +205,27 @@ fn caben_instancias(est: &EstadoPartida, j: IdJugador, ids_entidades: &[u16]) ->
     }
 }
 
-/// De qué ficha es un archivo (`archivos/entidad_<id>/<nombre>.txt`): solo un `.txt` en la carpeta de una ficha
+/// De qué ficha es un archivo (`archivos/entidad_<id>/<nombre>`): un `.txt` o una imagen en la carpeta de una ficha
 /// del jugador. Devuelve el id de la ficha.
 fn archivo_de_ficha_suya(est: &EstadoPartida, j: IdJugador, ruta: &str, borradores: &HashSet<u16>) -> Result<u16, String> {
+    let id = ficha_de_archivo(est, j, ruta, borradores)?;
+    if !adjunto_permitido_a_jugador(ruta) {
+        return Err("Solo puedes usar archivos de texto (.txt) e imágenes".into());
+    }
+    Ok(id)
+}
+
+/// Igual, pero solo un `.txt`: lo que se lee y se escribe como TEXTO (una imagen no se abre así).
+fn texto_de_ficha_suya(est: &EstadoPartida, j: IdJugador, ruta: &str, borradores: &HashSet<u16>) -> Result<u16, String> {
+    let id = ficha_de_archivo(est, j, ruta, borradores)?;
+    if !texto_permitido_a_jugador(ruta) {
+        return Err("Solo puedes usar archivos de texto (.txt)".into());
+    }
+    Ok(id)
+}
+
+/// De quién es la carpeta del archivo, sin mirar su tipo.
+fn ficha_de_archivo(est: &EstadoPartida, j: IdJugador, ruta: &str, borradores: &HashSet<u16>) -> Result<u16, String> {
     let resto = ruta.strip_prefix("archivos/entidad_").ok_or("Ese archivo no es de una ficha tuya")?;
     let (id, nombre) = resto.split_once('/').ok_or("Ese archivo no es de una ficha tuya")?;
     let id: u16 = id.parse().map_err(|_| "Ese archivo no es de una ficha tuya")?;
@@ -196,9 +234,6 @@ fn archivo_de_ficha_suya(est: &EstadoPartida, j: IdJugador, ruta: &str, borrador
     }
     if !borradores.contains(&id) {
         ficha_suya(est, j, id)?;
-    }
-    if !adjunto_permitido_a_jugador(ruta) {
-        return Err("Solo puedes usar archivos de texto (.txt)".into());
     }
     Ok(id)
 }
@@ -374,7 +409,7 @@ pub fn permitida_con(est: &EstadoPartida, jugador: IdJugador, p: &Peticion, subi
             }
             for a in entidad.archivos_adjuntos.iter().flatten() {
                 if archivo_de_ficha_suya(est, jugador, a, borradores) != Ok(entidad.id) {
-                    return Err("Solo puedes adjuntar archivos de texto (.txt) de tu ficha".into());
+                    return Err("Solo puedes adjuntar archivos de texto (.txt) e imágenes de tu ficha".into());
                 }
             }
             Ok(())
@@ -395,14 +430,24 @@ pub fn permitida_con(est: &EstadoPartida, jugador: IdJugador, p: &Peticion, subi
             ficha_suya(est, jugador, *id)?;
             if datos.len() > MAX_MINIATURA { Err("La miniatura es demasiado grande".into()) } else { Ok(()) }
         }
-        Peticion::LeerArchivoTexto { ruta_relativa } => archivo_de_ficha_suya(est, jugador, ruta_relativa, borradores).map(|_| ()),
+        Peticion::LeerArchivoTexto { ruta_relativa } => texto_de_ficha_suya(est, jugador, ruta_relativa, borradores).map(|_| ()),
         Peticion::GuardarArchivoTexto { adjunto, contenido } => {
             if contenido.chars().count() > MAX_TEXTO_JUGADOR {
                 return Err("El texto es demasiado largo".into());
             }
-            archivo_de_ficha_suya(est, jugador, &adjunto.ruta, borradores).map(|_| ())
+            texto_de_ficha_suya(est, jugador, &adjunto.ruta, borradores).map(|_| ())
         }
         Peticion::CrearDocumentoTexto { entidad } => {
+            if borradores.contains(&entidad.id) { Ok(()) } else { ficha_suya(est, jugador, entidad.id) }
+        }
+        Peticion::AdjuntarImagen { entidad, ruta, nombre } => {
+            if nombre.chars().count() > MAX_NOMBRE_ARCHIVO {
+                return Err("Nombre de archivo no válido".into());
+            }
+            // Solo una imagen que ha subido él (nunca una ruta cualquiera del disco) y a una ficha suya
+            if !ruta.starts_with("imagenes/") || !subidas.contains(ruta) {
+                return Err("Esa imagen no la has subido tú".into());
+            }
             if borradores.contains(&entidad.id) { Ok(()) } else { ficha_suya(est, jugador, entidad.id) }
         }
         Peticion::RenombrarArchivoAdjunto { adjunto, nuevo_nombre } => {
@@ -466,7 +511,7 @@ fn entidad_modificable(est: &EstadoPartida, jugador: IdJugador, e: &Entidad, sub
                 for a in lista.iter().flatten() {
                     let ya_estaba = guardada.archivos_adjuntos.iter().flatten().any(|g| g == a);
                     if !ya_estaba && archivo_de_ficha_suya(est, jugador, a, &HashSet::new()) != Ok(e.id) {
-                        return Err("Solo puedes adjuntar archivos de texto (.txt) de tu ficha".into());
+                        return Err("Solo puedes adjuntar archivos de texto (.txt) e imágenes de tu ficha".into());
                     }
                 }
             }
@@ -576,6 +621,16 @@ pub fn ejecutar_en(state: &AppState, red: &Red, jugador: IdJugador, p: Peticion)
             cabe_en_carpeta(state, entidad.id, None, 0)?;
             json(partida::crear_documento_texto_en(entidad, state)?)
         }
+        Peticion::AdjuntarImagen { entidad, ruta, nombre } => {
+            let entidad = ficha_guardada(state, entidad);
+            let origen = archivos::ruta_segura(&state.almacen.dir(), &ruta, &["imagenes"])?;
+            let bytes = std::fs::read(origen).map_err(|_| "Esa imagen ya no está".to_string())?;
+            cabe_imagen_en_carpeta(state, entidad.id, bytes.len())?;
+            let (adjunto, _) = partida::adjuntar_imagen_en(entidad, &nombre, &bytes, state)?;
+            // La subida ya cumplió: se suelta (y se borra del disco si ninguna ficha la usa)
+            red.soltar_subida(jugador, &ruta);
+            json(adjunto)
+        }
         Peticion::RenombrarArchivoAdjunto { adjunto, nuevo_nombre } => {
             let adjunto = con_ficha_guardada(state, adjunto)?;
             // Si la partida ya usa el archivo, renombrar hace una COPIA: cuenta como uno más
@@ -584,7 +639,11 @@ pub fn ejecutar_en(state: &AppState, red: &Red, jugador: IdJugador, p: Peticion)
                 let (id, _) = carpeta_y_nombre(&adjunto.ruta)?;
                 let camino = archivos::ruta_segura(&state.almacen.dir(), &adjunto.ruta, &["archivos"])?;
                 let tamano = std::fs::metadata(camino).map(|m| m.len() as usize).unwrap_or(0);
-                cabe_en_carpeta(state, id, None, tamano)?;
+                if imagen_permitida_a_jugador(&adjunto.ruta) {
+                    cabe_imagen_en_carpeta(state, id, tamano)?;
+                } else {
+                    cabe_en_carpeta(state, id, None, tamano)?;
+                }
             }
             json(partida::renombrar_archivo_adjunto_en(adjunto, nuevo_nombre, state)?)
         }
@@ -985,6 +1044,48 @@ mod tests {
         assert!(cabe_en_carpeta(&state, 11, None, 0).is_ok(), "otra ficha, otra carpeta");
         assert_eq!(carpeta_y_nombre("archivos/entidad_10/a.txt"), Ok((10, "a.txt")));
         assert!(carpeta_y_nombre("imagenes/x.png").is_err());
+    }
+
+    #[test]
+    fn las_imagenes_de_una_ficha_tienen_su_propio_tope() {
+        use crate::tablero_general::almacen::{pruebas::dir_temporal, Almacen};
+        let raiz = dir_temporal("pet_tope_imagenes");
+        let state = AppState::nuevo(EstadoPartida::default(), Almacen::abrir(&raiz).unwrap(), raiz.clone());
+        let carpeta = raiz.join("archivos/entidad_10");
+        std::fs::create_dir_all(&carpeta).unwrap();
+        // Los textos no gastan el cupo de las imágenes ni al revés
+        for i in 0..MAX_ADJUNTOS_JUGADOR {
+            std::fs::write(carpeta.join(format!("{i}.txt")), b"x").unwrap();
+        }
+        assert!(cabe_en_carpeta(&state, 10, None, 0).is_err(), "textos llenos");
+        assert!(cabe_imagen_en_carpeta(&state, 10, 1000).is_ok(), "pero las imágenes caben");
+        for i in 0..MAX_IMAGENES_JUGADOR - 1 {
+            std::fs::write(carpeta.join(format!("{i}.webp")), b"x").unwrap();
+        }
+        assert!(cabe_imagen_en_carpeta(&state, 10, 1000).is_ok(), "aún cabe una");
+        std::fs::write(carpeta.join("ultima.webp"), b"x").unwrap();
+        assert!(cabe_imagen_en_carpeta(&state, 10, 1000).is_err(), "llenas");
+        assert!(cabe_imagen_en_carpeta(&state, 11, MAX_BYTES_IMAGENES_JUGADOR as usize + 1).is_err(), "pasa del espacio, aunque sea otra ficha");
+        assert!(cabe_imagen_en_carpeta(&state, 11, MAX_BYTES_IMAGENES_JUGADOR as usize).is_ok());
+    }
+
+    #[test]
+    fn un_jugador_solo_adjunta_imagenes_que_subio_el_a_una_ficha_suya() {
+        let e = estado();
+        let subidas: HashSet<String> = ["imagenes/mia.png".to_string()].into();
+        let adjuntar = |id: u16, ruta: &str, nombre: &str| {
+            pet(json!({ "cmd": "adjuntar_imagen", "entidad": serde_json::to_value(ficha(id, vec![])).unwrap(), "ruta": ruta, "nombre": nombre }))
+        };
+        assert!(permitida(&e, 1, &adjuntar(10, "imagenes/mia.png", "foto.png"), &subidas).is_ok());
+        assert!(permitida(&e, 1, &adjuntar(11, "imagenes/mia.png", "foto.png"), &subidas).is_err(), "ficha de otro");
+        assert!(permitida(&e, 1, &adjuntar(10, "imagenes/de_otro.png", "foto.png"), &subidas).is_err(), "no la subió él");
+        assert!(permitida(&e, 1, &adjuntar(10, "archivos/entidad_10/notas.txt", "x.png"), &subidas).is_err(), "solo subidas, nunca archivos del disco");
+        assert!(permitida(&e, 1, &adjuntar(10, "imagenes/mia.png", &"x".repeat(MAX_NOMBRE_ARCHIVO + 1)), &subidas).is_err(), "nombre largo");
+        // Una imagen no se lee ni se escribe como texto, pero sí se renombra
+        let leer = pet(json!({ "cmd": "leer_archivo_texto", "rutaRelativa": "archivos/entidad_10/foto.webp" }));
+        assert!(permitida(&e, 1, &leer, &HashSet::new()).is_err());
+        let renombrar = pet(json!({ "cmd": "renombrar_archivo_adjunto", "adjunto": adjunto("archivos/entidad_10/foto.webp", 10), "nuevoNombre": "Retrato" }));
+        assert!(permitida(&e, 1, &renombrar, &HashSet::new()).is_ok());
     }
 
     #[test]

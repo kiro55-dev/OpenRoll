@@ -1390,6 +1390,57 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn un_jugador_adjunta_una_imagen_a_su_ficha_y_solo_el_la_ve() {
+        let sala = sala_con_app("srv_adjuntar_imagen").await;
+        let (mut ana, id, sesion) = entrar(&sala, "Ana").await;
+        let (mut luis, _, sesion_luis) = entrar(&sala, "Luis").await;
+        poner_fichas(&sala, id);
+        vaciar(&mut ana).await;
+        let guardada = sala.estado().lock().banco_entidades.iter().find(|e| e.id == 10).unwrap().clone();
+        let adjuntar = |ruta: &str| json!({ "cmd": "adjuntar_imagen", "entidad": serde_json::to_value(&guardada).unwrap(), "ruta": ruta, "nombre": "Mi mapa.png" });
+
+        // Solo una imagen que subió ella
+        let (_, r) = pedir(&mut ana, 1, adjuntar("imagenes/ajena.png")).await;
+        assert!(r.is_err(), "no la subió ella");
+        let subida = imagenes::guardar_subida(&sala.red, id, &png(), "png").unwrap();
+        let archivo_subido = sala.estado().almacen.dir().join(&subida);
+        assert!(archivo_subido.is_file());
+        // Otro jugador no puede adjuntársela a una ficha que no es suya, ni ella a la de otro
+        let (_, r) = pedir(&mut luis, 1, adjuntar(&subida)).await;
+        assert!(r.is_err(), "Luis no es dueño de esa ficha ni subió esa imagen");
+
+        let (_, r) = pedir(&mut ana, 2, adjuntar(&subida)).await;
+        let adjunto: ArchivoAdjunto = serde_json::from_value(r.expect("se adjunta")).unwrap();
+        assert_eq!(adjunto.ruta, "archivos/entidad_10/Mi_mapa.webp", "convertida a WebP y con el nombre limpio");
+        let guardado = sala.estado().almacen.dir().join(&adjunto.ruta);
+        let bytes = std::fs::read(&guardado).unwrap();
+        assert!(bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP");
+        assert!(!archivo_subido.exists(), "la subida ya cumplió: no queda una copia suelta");
+        assert!(pedir(&mut ana, 3, adjuntar(&subida)).await.1.is_err(), "y no se puede usar dos veces");
+
+        // La ficha la lleva como adjunto (un jugador puede adjuntar imágenes además de .txt)
+        let mut nueva = guardada.clone();
+        nueva.archivos_adjuntos.push(Some(adjunto.ruta.clone()));
+        let (_, r) = pedir(&mut ana, 4, json!({ "cmd": "modificar_entidad", "entidad": serde_json::to_value(&nueva).unwrap() })).await;
+        assert!(r.is_ok(), "{r:?}");
+        assert!(sala.estado().lock().banco_entidades.iter().find(|e| e.id == 10).unwrap().archivos_adjuntos.contains(&Some(adjunto.ruta.clone())));
+        assert!(guardado.is_file(), "al estar usada, no se borra");
+        // Una imagen no se lee como texto
+        let (_, r) = pedir(&mut ana, 5, json!({ "cmd": "leer_archivo_texto", "rutaRelativa": adjunto.ruta })).await;
+        assert!(r.is_err());
+
+        // Su dueña la ve por la conexión (HTTP de respaldo); otro jugador no; y un .txt no sale nunca por ahí
+        let origen = sala.red.origenes[0].clone();
+        let url = |sesion: &str, ruta: &str| format!("http://127.0.0.1:{}/imagen?ruta={ruta}&sesion={sesion}", sala.puerto);
+        let cliente = reqwest::Client::new();
+        let r = cliente.get(url(&sesion, &adjunto.ruta)).header("origin", origen.clone()).send().await.unwrap();
+        assert_eq!(r.status(), 200);
+        assert_eq!(r.headers()["content-type"], "image/webp");
+        assert_eq!(cliente.get(url(&sesion_luis, &adjunto.ruta)).header("origin", origen.clone()).send().await.unwrap().status(), 404);
+        assert_eq!(cliente.get(url(&sesion, "archivos/entidad_10/notas.txt")).header("origin", origen).send().await.unwrap().status(), 404);
+    }
+
+    #[tokio::test]
     async fn un_jugador_crea_su_ficha_con_un_txt_y_queda_a_su_nombre() {
         let sala = sala_con_app("srv_ficha_nueva").await;
         let (mut ana, id, _) = entrar(&sala, "Ana").await;

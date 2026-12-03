@@ -100,7 +100,7 @@ describe("leer una plantilla (archivo de fuera)", () => {
     expect(() => leerPlantilla(exportar(null, { version: 99 }))).toThrow(/más nueva/);
     expect(() => leerPlantilla(exportar(null, { ficha: { nombre: 5 } }))).toThrow(/dañada/);
     expect(() => leerPlantilla(exportar(null, { foto: { mime: "image/png", datos: "<script>", encuadre: {} } }))).toThrow(/dañada/);
-    expect(() => leerPlantilla("x".repeat(16 * 1024 * 1024 + 1))).toThrow(/MB/);
+    expect(() => leerPlantilla("x".repeat(24 * 1024 * 1024 + 1))).toThrow(/MB/);
   });
 
   it("acota lo que se pasa de los límites", () => {
@@ -277,6 +277,61 @@ describe("archivos de texto de la plantilla", () => {
       archivos: [{ original: "Notas.txt", nombre: "Notas.txt", contenido: "hola" }]
     }));
     expect(leerPlantilla(html).archivos).toEqual([{ original: "Notas.txt", nombre: "Notas.txt", contenido: "hola" }]);
+  });
+});
+
+describe("imágenes adjuntas de la plantilla", () => {
+  const leer = (imagenes: unknown, extra: Record<string, unknown> = {}) => leerPlantilla(exportar(null, { imagenes, ...extra }));
+  const pixel = "iVBORw0KGgo="; // base64 válido (no hace falta que sea una imagen entera: Rust revisa el contenido)
+
+  it("una plantilla sin imágenes (de antes, o en blanco) no toca las de la ficha; una con lista vacía sí quiere dejarla sin ninguna", () => {
+    expect(leerPlantilla(plantillaHtmlSinArchivos()).imagenes).toBeNull();
+    expect(leerPlantilla(exportar(null)).imagenes).toBeNull();
+    expect(leer([]).imagenes).toEqual([]);
+    expect(leer([]).imagenesOmitidas).toEqual([]);
+  });
+
+  it("al exportar de una ficha, las imágenes y las omitidas se leen igual", () => {
+    const html = generarPlantilla(datosDePlantilla({
+      definiciones: PARAMETROS, grupos: GRUPOS, variables: VARIABLES, conjunto: "X", entidad: ficha(), idFicha: 7,
+      imagenes: [{ original: "mapa.webp", nombre: "mapa.webp", mime: "image/webp", datos: pixel }], imagenesOmitidas: ["logo.svg"]
+    }));
+    const leida = leerPlantilla(html);
+    expect(leida.imagenes).toEqual([{ original: "mapa.webp", nombre: "mapa.webp", mime: "image/webp", datos: pixel }]);
+    expect(leida.imagenesOmitidas).toEqual(["logo.svg"]);
+  });
+
+  it("el nombre sale limpio, con la extensión de su tipo y sin repetirse; un original solo lo reclama una", () => {
+    const a = leer([
+      { original: "mapa.webp", nombre: "Virus.exe", mime: "image/png", datos: pixel },
+      { original: "mapa.webp", nombre: "VIRUS.png", mime: "image/png", datos: pixel },
+      { original: null, nombre: "Retrato", mime: "image/jpeg", datos: pixel },
+      { original: null, nombre: "../../huida.exe", mime: "image/png", datos: pixel }
+    ]).imagenes!;
+    expect(a.map((x) => x.nombre).slice(0, 3)).toEqual(["Virus.png", "VIRUS (2).png", "Retrato.jpg"]);
+    expect(a[3].nombre).toMatch(/^[^/\\]+\.png$/); // nunca una ruta
+    expect(a.map((x) => x.original)).toEqual(["mapa.webp", null, null, null]);
+  });
+
+  it("rechaza lo que no es una imagen admitida o pasa de los topes", () => {
+    expect(() => leer([{ original: null, nombre: "a", mime: "image/svg+xml", datos: pixel }])).toThrow(/dañada/);
+    expect(() => leer([{ original: null, nombre: "a", mime: "text/html", datos: pixel }])).toThrow(/dañada/);
+    expect(() => leer([{ original: null, nombre: "a", mime: "image/png", datos: "<script>" }])).toThrow(/dañada/);
+    expect(() => leer([{ original: null, nombre: 5, mime: "image/png", datos: pixel }])).toThrow(/dañada/);
+    expect(() => leer(Array.from({ length: 11 }, (_, i) => ({ original: null, nombre: `a${i}`, mime: "image/png", datos: pixel })))).toThrow(/más de 10/);
+    expect(leer(Array.from({ length: 10 }, (_, i) => ({ original: null, nombre: `a${i}`, mime: "image/png", datos: pixel }))).imagenes).toHaveLength(10);
+    // Una sola pasa de 6 MiB, o entre todas
+    const grande = "A".repeat(Math.ceil((7 * 1024 * 1024 * 4) / 3));
+    expect(() => leer([{ original: null, nombre: "a", mime: "image/png", datos: grande }])).toThrow(/MB/);
+    const cuatro = "A".repeat(Math.ceil((4 * 1024 * 1024 * 4) / 3));
+    expect(() => leer([{ original: null, nombre: "a", mime: "image/png", datos: cuatro }, { original: null, nombre: "b", mime: "image/png", datos: cuatro }])).toThrow(/MB/);
+  });
+
+  it("la plantilla guarda sus imágenes junto a los archivos de texto (el HTML las lleva y las devuelve)", () => {
+    expect(plantillaHtml).toContain('id="archivo-img"');
+    expect(plantillaHtml).toContain("imagenes: imagenesGuardadas()");
+    expect(plantillaHtml).toContain("imagenes_omitidas");
+    expect(plantillaHtml).toContain("object-fit: contain");
   });
 });
 

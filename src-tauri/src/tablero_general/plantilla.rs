@@ -16,7 +16,7 @@ use crate::tablero_general::partida::AppState;
 /// Tope del archivo que se exporta (la foto va entera dentro, en base64).
 pub const MAX_BYTES_EXPORTAR: usize = 24 * 1024 * 1024;
 /// Tope del archivo que se lee (comprobado ANTES de leerlo: es un archivo de fuera).
-pub const MAX_BYTES_LEER: u64 = 16 * 1024 * 1024;
+pub const MAX_BYTES_LEER: u64 = 24 * 1024 * 1024;
 
 /// La ruta donde se escribe la plantilla: absoluta y con extensión `.html` (se le pone si no la tiene).
 fn destino_html(ruta: &str) -> Result<PathBuf, String> {

@@ -23,10 +23,11 @@ import {
   textoCalculo,
   textoModificador
 } from "$lib/variables";
-import { importarImagen, urlDeImagen } from "$lib/imagenes";
+import { open } from "@tauri-apps/plugin-dialog";
+import { EXTENSIONES_IMAGEN, importarImagen, urlDeImagen } from "$lib/imagenes";
 import { cargarImagen, encuadreCentrado, miniaturaWebp, proporcionDeCuerpo, type Encuadre } from "$lib/recorteFoto";
-import { aplicarAFicha, MAX_ARCHIVOS_TEXTO, type ArchivoPlantilla, type PlantillaLeida } from "$lib/plantillaFicha";
-import { conjuntoActual, huellaConjuntoActual, importarFotoPlantilla } from "$lib/plantillaIo";
+import { aplicarAFicha, MAX_ARCHIVOS_TEXTO, type ArchivoPlantilla, type ImagenPlantilla, type PlantillaLeida } from "$lib/plantillaFicha";
+import { conjuntoActual, huellaConjuntoActual, imagenesDeAdjuntos, importarFotoPlantilla, type ImagenesParaPlantilla } from "$lib/plantillaIo";
 import { macros } from "$lib/macros.svelte";
 import type { MacroPlantilla } from "$lib/plantillaFicha";
 
@@ -41,6 +42,8 @@ const MAX_VISION = 10000;
 
 export const nombreArchivo = (ruta: string) => ruta.split(/[/\\]/).pop() ?? ruta;
 export const esTexto = (ruta: string | null | undefined) => !!ruta && ruta.toLowerCase().endsWith(".txt");
+/** ¿Es un adjunto que el visor de la ficha enseña como imagen? (las que se convierten a WebP, y GIF, SVG y AVIF tal cual) */
+export const esImagenAdjunta = (ruta: string | null | undefined) => !!ruta && /\.(png|jpe?g|webp|gif|bmp|svg|avif)$/i.test(ruta.trim());
 
 /** Entero dentro de [min, max]; lo que no es un número cuenta como `min`. */
 export function acotar(v: unknown, min: number, max: number): number {
@@ -457,6 +460,47 @@ export class EditorFicha {
     if (this.adjuntos.length > antes) await this.abrirPestana(this.adjuntos.length - 1);
   }
 
+  /**
+   * Un jugador adjunta imágenes desde su navegador: cada una se SUBE al host (como una foto) y se le pide adjuntarla a la ficha, que la
+   * convierte a WebP y la guarda en su carpeta. El host usa `importarArchivos` (rutas de su disco).
+   */
+  async adjuntarImagenesDeNavegador(archivos: File[]) {
+    const antes = this.adjuntos.length;
+    for (const archivo of archivos) {
+      try {
+        this.#anadir(await this.#adjuntarImagenSubida(archivo));
+      } catch (err) {
+        this.#error = `No se pudo adjuntar «${archivo.name}»: ${err}`;
+      }
+    }
+    if (this.adjuntos.length > antes) await this.abrirPestana(this.adjuntos.length - 1);
+  }
+
+  async #adjuntarImagenSubida(archivo: File): Promise<string> {
+    const subida = await importarImagen(archivo, "adjunto");
+    const { ruta } = await invoke<ArchivoAdjunto>("adjuntar_imagen", { entidad: this.#plano(), ruta: subida, nombre: archivo.name });
+    return ruta;
+  }
+
+  /** «+ Imagen»: el explorador de archivos para elegir imágenes (el host con el diálogo del sistema; un jugador, con el de su navegador). */
+  async elegirImagenes() {
+    if (esJugador) {
+      const entrada = document.createElement("input");
+      entrada.type = "file";
+      entrada.multiple = true;
+      entrada.accept = EXTENSIONES_IMAGEN.mapa.map((x) => `.${x}`).join(",");
+      entrada.onchange = () => {
+        const archivos = [...(entrada.files ?? [])];
+        if (archivos.length > 0) void this.adjuntarImagenesDeNavegador(archivos);
+      };
+      entrada.click();
+      return;
+    }
+    const elegido = await open({ multiple: true, directory: false, filters: [{ name: "Imágenes", extensions: EXTENSIONES_IMAGEN.adjunto }] });
+    const rutas = Array.isArray(elegido) ? elegido : typeof elegido === "string" ? [elegido] : [];
+    if (rutas.length > 0) await this.importarArchivos(rutas);
+  }
+
   async renombrar(i: number, nombre: string) {
     const vieja = this.adjuntos[i];
     nombre = nombre.trim();
@@ -553,6 +597,8 @@ export class EditorFicha {
     }
     // Los archivos de texto: la plantilla manda (se renombran, se editan, se crean y los que ya no están dejan de existir)
     if (plantilla.ficha && plantilla.archivos) await this.#aplicarArchivos(plantilla.archivos, avisos);
+    // Lo mismo con las imágenes adjuntas (si la plantilla las trae)
+    if (plantilla.ficha && plantilla.imagenes) await this.#aplicarImagenes(plantilla.imagenes, plantilla.imagenesOmitidas, avisos);
     if (plantilla.ficha) this.#macrosPlantilla = plantilla.macros ?? [];
     this.avisosPlantilla = avisos;
     this.datosImportados = true;
@@ -572,6 +618,80 @@ export class EditorFicha {
   /** Las rutas de los .txt adjuntos (los demás tipos de archivo no cuentan). */
   #rutasTexto(): string[] {
     return this.adjuntos.filter((r): r is string => !!r && esTexto(r));
+  }
+
+  /** Las imágenes adjuntas de la ficha para exportarlas en la plantilla (con las que no cupieron: ver `imagenesDeAdjuntos`). */
+  async imagenesParaPlantilla(): Promise<ImagenesParaPlantilla> {
+    return imagenesDeAdjuntos(this.adjuntos.filter((r): r is string => !!r && esImagenAdjunta(r)));
+  }
+
+  /**
+   * Pasa las imágenes adjuntas de una plantilla a la ficha (sin guardar), igual que los .txt: cada una se une por el nombre que tenía al
+   * exportar (`original`, luego por el de ahora), si cambió el nombre se RENOMBRA, las nuevas se crean (el host las convierte a WebP) y
+   * las imágenes de la ficha que no están en la plantilla dejan de existir, salvo las que la plantilla no pudo llevar (`omitidas`).
+   */
+  async #aplicarImagenes(imagenes: ImagenPlantilla[], omitidas: string[], avisos: string[]) {
+    const clave = (n: string) => n.toLowerCase();
+    const actuales = this.adjuntos.filter((r): r is string => !!r && esImagenAdjunta(r));
+    const porNombre = new Map(actuales.map((r) => [clave(nombreArchivo(r)), r]));
+    const protegidas = new Set(omitidas.map(clave));
+    const reclamados = new Set<string>();
+    const rutas = new Map<ImagenPlantilla, string>();
+    for (const paso of [(i: ImagenPlantilla) => i.original, (i: ImagenPlantilla) => i.nombre]) {
+      for (const imagen of imagenes) {
+        const nombre = paso(imagen);
+        const ruta = !rutas.has(imagen) && nombre ? porNombre.get(clave(nombre)) : undefined;
+        if (ruta && !reclamados.has(ruta)) {
+          reclamados.add(ruta);
+          rutas.set(imagen, ruta);
+        }
+      }
+    }
+    // Las que ya no están: dejan de ser de la ficha (el archivo se libera al guardar)
+    for (const ruta of actuales) {
+      if (reclamados.has(ruta) || protegidas.has(clave(nombreArchivo(ruta)))) continue;
+      const i = this.adjuntos.indexOf(ruta);
+      if (i >= 0) this.quitar(i);
+    }
+    for (const imagen of imagenes) {
+      let ruta = rutas.get(imagen);
+      if (!ruta) {
+        // Una nueva: el host le pone nombre libre si el suyo ya existe
+        try {
+          ruta = await this.#adjuntarImagenBase64(imagen);
+          this.#anadir(ruta);
+        } catch (err) {
+          avisos.push(`No se pudo añadir la imagen «${imagen.nombre}»: ${err instanceof Error ? err.message : String(err)}`);
+        }
+        continue;
+      }
+      // Una que ya tenía: si cambió de nombre se renombra ESE archivo (con un número si el nombre ya está cogido)
+      if (nombreArchivo(ruta) === imagen.nombre) continue;
+      const punto = imagen.nombre.lastIndexOf(".");
+      const [stem, ext] = punto > 0 ? [imagen.nombre.slice(0, punto), imagen.nombre.slice(punto)] : [imagen.nombre, ""];
+      let hecho = false;
+      for (let n = 1; n <= 9 && !hecho; n++) {
+        const nombre = n === 1 ? imagen.nombre : `${stem} (${n})${ext}`;
+        const i = this.adjuntos.indexOf(ruta);
+        this.#error = "";
+        await this.renombrar(i, nombre);
+        const ahora = this.adjuntos[i];
+        hecho = !!ahora && nombreArchivo(ahora) === nombre;
+        if (hecho && ahora) ruta = ahora;
+      }
+      this.#error = "";
+      if (!hecho) avisos.push(`No se pudo renombrar «${nombreArchivo(ruta)}» a «${imagen.nombre}».`);
+    }
+  }
+
+  /** Una imagen que viene dentro de una plantilla (base64) como adjunto nuevo: el host la guarda directamente; un jugador la sube y la adjunta. */
+  async #adjuntarImagenBase64(imagen: ImagenPlantilla): Promise<string> {
+    if (!esJugador) {
+      const { ruta } = await invoke<ArchivoAdjunto>("adjuntar_imagen_base64", { entidad: this.#plano(), nombre: imagen.nombre, datos: imagen.datos });
+      return ruta;
+    }
+    const bytes = Uint8Array.from(atob(imagen.datos), (c) => c.charCodeAt(0));
+    return this.#adjuntarImagenSubida(new File([bytes], imagen.nombre, { type: imagen.mime }));
   }
 
   /** Los .txt de la ficha tal como están ahora (lo escrito sin guardar incluido), para exportarlos en la plantilla. */

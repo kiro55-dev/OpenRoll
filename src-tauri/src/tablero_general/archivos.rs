@@ -248,31 +248,78 @@ pub fn importar(dir_datos: &Path, entidad: Entidad, origen: &Path) -> Result<Arc
     let (carpeta_abs, carpeta_rel) = carpeta_entidad(dir_datos, entidad.id)?;
     fs::create_dir_all(&carpeta_abs).map_err(|e| format!("No se pudo crear la carpeta: {e}"))?;
 
-    let mut nombre_original = origen
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("archivo.bin")
+    let nombre_original = nombre_limpio(origen.file_name().and_then(|n| n.to_str()).unwrap_or("archivo.bin"));
+
+    // Una imagen (png, jpg, bmp, webp sin pérdidas) se guarda como WebP q90, como el fondo de un mapa; si no se puede convertir
+    // (o es otro formato: gif, svg, avif...) se copia tal cual
+    let ext = origen.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    if crate::tablero_general::imagenes::es_convertible_a_adjunto(&ext) && meta.len() <= crate::tablero_general::imagenes::MAX_BYTES {
+        if let Some(webp) = fs::read(origen).ok().and_then(|b| crate::tablero_general::imagenes::adjunto_a_webp(&b, &ext)) {
+            let nombre = nombre_libre(&carpeta_abs, &nombre_con_extension(&nombre_original, "webp"));
+            fs::write(carpeta_abs.join(&nombre), &webp).map_err(|e| format!("Error al guardar la imagen: {e}"))?;
+            return Ok(ArchivoAdjunto { ruta: format!("{carpeta_rel}/{nombre}"), entidad_archivo: entidad });
+        }
+    }
+
+    let nombre_final = nombre_libre(&carpeta_abs, &nombre_original);
+    fs::copy(origen, carpeta_abs.join(&nombre_final)).map_err(|e| format!("Error al copiar archivo: {e}"))?;
+    Ok(ArchivoAdjunto { ruta: format!("{carpeta_rel}/{nombre_final}"), entidad_archivo: entidad })
+}
+
+/// Adjunta una imagen que llega en memoria (la sube un jugador o la trae una plantilla: entrada NO fiable) a la carpeta de la ficha. Se
+/// valida (tipo real, tamaño, medidas) y se guarda como WebP q90 si se puede convertir, si no tal cual. `nombre` es solo una sugerencia:
+/// se limpia y la extensión la decide el contenido. Devuelve el adjunto y los bytes que ocupa.
+pub fn importar_bytes_imagen(dir_datos: &Path, entidad: Entidad, bytes: &[u8], nombre: &str) -> Result<(ArchivoAdjunto, u64), String> {
+    use crate::tablero_general::imagenes;
+    let ext = nombre.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
+    let ext = imagenes::validar_bytes(bytes, ext)?;
+    let (carpeta_abs, carpeta_rel) = carpeta_entidad(dir_datos, entidad.id)?;
+    fs::create_dir_all(&carpeta_abs).map_err(|e| format!("No se pudo crear la carpeta: {e}"))?;
+
+    let (datos, ext_final) = match imagenes::adjunto_a_webp(bytes, &ext) {
+        Some(webp) => (webp, "webp".to_string()),
+        None => (bytes.to_vec(), ext),
+    };
+    let mut limpio = nombre_limpio(nombre);
+    if limpio.chars().count() > 80 {
+        limpio = limpio.chars().take(80).collect();
+    }
+    let nombre = nombre_libre(&carpeta_abs, &nombre_con_extension(&limpio, &ext_final));
+    fs::write(carpeta_abs.join(&nombre), &datos).map_err(|e| format!("Error al guardar la imagen: {e}"))?;
+    Ok((ArchivoAdjunto { ruta: format!("{carpeta_rel}/{nombre}"), entidad_archivo: entidad }, datos.len() as u64))
+}
+
+/// El nombre de un archivo que viene de fuera, sin caracteres raros ni nombres reservados del sistema.
+fn nombre_limpio(nombre: &str) -> String {
+    let mut limpio = nombre
         .replace(|c: char| !c.is_alphanumeric() && c != '.' && c != '-' && c != '_', "_")
         .trim_end_matches('.')
         .to_string();
-    if nombre_original.is_empty() || nombre_valido(&nombre_original).is_err() {
-        nombre_original = format!("archivo_{nombre_original}");
+    if limpio.is_empty() || nombre_valido(&limpio).is_err() {
+        limpio = format!("archivo_{limpio}");
     }
+    limpio
+}
 
-    // Si ya existe uno con el mismo nombre en la carpeta de la ficha, le añade _1, _2...
-    let mut nombre_final = nombre_original.clone();
+/// Cambia (o pone) la extensión de un nombre.
+fn nombre_con_extension(nombre: &str, ext: &str) -> String {
+    let stem = nombre.rsplit_once('.').map(|(s, _)| s).unwrap_or(nombre);
+    format!("{}.{ext}", if stem.is_empty() { "imagen" } else { stem })
+}
+
+/// Si ya existe uno con ese nombre en la carpeta de la ficha, le añade _1, _2...
+fn nombre_libre(carpeta_abs: &Path, nombre_original: &str) -> String {
+    let mut nombre_final = nombre_original.to_string();
     let mut contador = 1;
     while carpeta_abs.join(&nombre_final).exists() {
         let (stem, ext) = match nombre_original.rsplit_once('.') {
             Some((s, e)) => (s, format!(".{e}")),
-            None => (nombre_original.as_str(), String::new()),
+            None => (nombre_original, String::new()),
         };
         nombre_final = format!("{stem}_{contador}{ext}");
         contador += 1;
     }
-
-    fs::copy(origen, carpeta_abs.join(&nombre_final)).map_err(|e| format!("Error al copiar archivo: {e}"))?;
-    Ok(ArchivoAdjunto { ruta: format!("{carpeta_rel}/{nombre_final}"), entidad_archivo: entidad })
+    nombre_final
 }
 
 // ---------------------------------------------------------------------------
@@ -293,13 +340,16 @@ pub fn borrar_archivo(dir_datos: &Path, ruta: &str) -> bool {
 }
 
 /// Cuántos archivos hay en la carpeta de una ficha y cuánto ocupan en total (sin contar `sin_contar`, el que se
-/// va a sobrescribir). Para los topes de lo que crea un jugador.
-pub fn uso_carpeta_entidad(dir_datos: &Path, entidad_id: u16, sin_contar: Option<&str>) -> (usize, u64) {
+/// va a sobrescribir, y solo los que `cuenta` acepta por su nombre: así los textos y las imágenes tienen cada uno su tope).
+/// Para los topes de lo que crea un jugador.
+pub fn uso_carpeta_entidad(dir_datos: &Path, entidad_id: u16, sin_contar: Option<&str>, cuenta: impl Fn(&str) -> bool) -> (usize, u64) {
     let Ok(lista) = fs::read_dir(dir_datos.join(format!("archivos/entidad_{entidad_id}"))) else { return (0, 0) };
     let mut n = 0;
     let mut bytes = 0;
     for e in lista.flatten() {
-        if sin_contar.is_some_and(|s| e.file_name().to_str() == Some(s)) {
+        let nombre = e.file_name();
+        let Some(nombre) = nombre.to_str() else { continue };
+        if sin_contar.is_some_and(|s| s == nombre) || !cuenta(nombre) {
             continue;
         }
         if let Ok(m) = e.metadata() {
@@ -449,6 +499,73 @@ mod tests {
         assert_eq!(a.ruta, "archivos/entidad_2/mapa_del_tesoro__1_.pdf");
         assert_eq!(b.ruta, "archivos/entidad_2/mapa_del_tesoro__1__1.pdf");
         assert!(importar(&d, entidad(2, &[]), &fuera).is_err(), "un directorio no es un archivo");
+    }
+
+    fn png_de(ancho: u32, alto: u32) -> Vec<u8> {
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(ancho, alto, image::Rgba([200, 30, 30, 255]))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        png
+    }
+
+    #[test]
+    fn una_imagen_adjunta_se_convierte_a_webp_y_lo_demas_se_copia_tal_cual() {
+        let (d, fuera) = entorno();
+        fs::write(fuera.join("mapa.png"), png_de(64, 40)).unwrap();
+        let a = importar(&d, entidad(3, &[]), &fuera.join("mapa.png")).unwrap();
+        assert_eq!(a.ruta, "archivos/entidad_3/mapa.webp");
+        let bytes = fs::read(d.join(&a.ruta)).unwrap();
+        assert!(bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP", "es un WebP de verdad");
+        assert_eq!(crate::tablero_general::imagenes::dimensiones_de_bytes(&bytes), Some((64, 40)));
+        let b = importar(&d, entidad(3, &[]), &fuera.join("mapa.png")).unwrap();
+        assert_eq!(b.ruta, "archivos/entidad_3/mapa_1.webp", "el nombre ya usado añade _1");
+
+        // Un GIF (para no perder la animación) y lo que no es imagen se copian tal cual
+        fs::write(fuera.join("anim.gif"), b"GIF89a-no-importa").unwrap();
+        let g = importar(&d, entidad(3, &[]), &fuera.join("anim.gif")).unwrap();
+        assert_eq!(g.ruta, "archivos/entidad_3/anim.gif");
+        assert_eq!(fs::read(d.join(&g.ruta)).unwrap(), b"GIF89a-no-importa");
+        // Un PNG que no se puede decodificar tampoco se pierde: se copia
+        fs::write(fuera.join("roto.png"), b"no soy un png").unwrap();
+        let r = importar(&d, entidad(3, &[]), &fuera.join("roto.png")).unwrap();
+        assert_eq!(r.ruta, "archivos/entidad_3/roto.png");
+        assert_eq!(fs::read(d.join(&r.ruta)).unwrap(), b"no soy un png");
+        // Un WebP que ya es con pérdidas se deja como vino (recomprimirlo perdería calidad dos veces)
+        let img = image::RgbaImage::from_pixel(32, 32, image::Rgba([10, 120, 200, 255]));
+        let con = webp::Encoder::from_rgba(img.as_raw(), 32, 32).encode(80.0).to_vec();
+        fs::write(fuera.join("ya.webp"), &con).unwrap();
+        let w = importar(&d, entidad(3, &[]), &fuera.join("ya.webp")).unwrap();
+        assert_eq!(fs::read(d.join(&w.ruta)).unwrap(), con);
+    }
+
+    #[test]
+    fn una_imagen_que_llega_en_memoria_se_valida_y_se_convierte() {
+        let (d, _) = entorno();
+        let a = importar_bytes_imagen(&d, entidad(4, &[]), &png_de(48, 48), "Mi foto.PNG").unwrap().0;
+        assert_eq!(a.ruta, "archivos/entidad_4/Mi_foto.webp", "nombre limpio y extensión decidida por el contenido");
+        assert!(d.join(&a.ruta).is_file());
+        // Un nombre con rutas se queda dentro de la carpeta de la ficha
+        let b = importar_bytes_imagen(&d, entidad(4, &[]), &png_de(8, 8), "../../huida.png").unwrap().0;
+        assert!(b.ruta.starts_with("archivos/entidad_4/") && !b.ruta["archivos/entidad_4/".len()..].contains(['/', '\\']), "{}", b.ruta);
+        // No es lo que dice ser, o no es una imagen
+        assert!(importar_bytes_imagen(&d, entidad(4, &[]), &png_de(8, 8), "x.jpg").is_err(), "un PNG con nombre de JPG");
+        assert!(importar_bytes_imagen(&d, entidad(4, &[]), b"hola", "x.png").is_err());
+        assert!(importar_bytes_imagen(&d, entidad(4, &[]), &png_de(8, 8), "x.svg").is_err(), "SVG no");
+        assert!(importar_bytes_imagen(&d, entidad(0, &[]), &png_de(8, 8), "x.png").is_err(), "una ficha sin id no tiene carpeta");
+    }
+
+    #[test]
+    fn el_uso_de_la_carpeta_cuenta_solo_lo_que_se_pide() {
+        let (d, _) = entorno();
+        escribir(&d, "archivos/entidad_6/a.txt", "12345");
+        escribir(&d, "archivos/entidad_6/b.webp", "1234567890");
+        escribir(&d, "archivos/entidad_6/c.pdf", "1");
+        let es_txt = |n: &str| n.ends_with(".txt");
+        let es_webp = |n: &str| n.ends_with(".webp");
+        assert_eq!(uso_carpeta_entidad(&d, 6, None, es_txt), (1, 5));
+        assert_eq!(uso_carpeta_entidad(&d, 6, None, es_webp), (1, 10));
+        assert_eq!(uso_carpeta_entidad(&d, 6, Some("b.webp"), es_webp), (0, 0), "sin contar el que se va a sobrescribir");
     }
 
     #[test]

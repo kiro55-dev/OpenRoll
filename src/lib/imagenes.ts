@@ -9,18 +9,25 @@ import { esJugador } from "$lib/modo";
 import { conexion } from "$lib/red/conexion.svelte";
 
 /** Para qué se importa una imagen: decide qué formatos valen (igual que `imagenes::Uso` en Rust). */
-export type UsoImagen = "mapa" | "ficha";
+export type UsoImagen = "mapa" | "ficha" | "adjunto";
 
 /**
  * Formatos por uso.
  *  - mapa: el tablero se divide en casillas según el tamaño en píxeles de la imagen, así que solo
  *    valen los que se pueden medir (sin SVG ni AVIF).
  *  - ficha: la foto va en un contenedor que ya fija el tamaño, así que valen todos.
+ *  - adjunto: una imagen que se adjunta a una ficha para verla en su visor. Lo que SUBE un jugador son las rasterizadas de siempre (nada
+ *    de SVG); el host, que suelta rutas, puede adjuntar también SVG y AVIF (se copian tal cual y se ven igual).
  */
 export const EXTENSIONES_IMAGEN: Record<UsoImagen, string[]> = {
   mapa: ["png", "jpg", "jpeg", "webp", "gif", "bmp"],
-  ficha: ["png", "jpg", "jpeg", "webp", "gif", "bmp", "avif", "svg"]
+  ficha: ["png", "jpg", "jpeg", "webp", "gif", "bmp", "avif", "svg"],
+  adjunto: ["png", "jpg", "jpeg", "webp", "gif", "bmp", "avif", "svg"]
 };
+
+/** Lo que sube un jugador como imagen adjunta (rasterizadas: lo comprueba Rust por el contenido). */
+const EXTENSIONES_SUBIDA = EXTENSIONES_IMAGEN.mapa;
+const PARA = { mapa: "un mapa", ficha: "una ficha", adjunto: "un adjunto" } as const;
 
 const extension = (ruta: string) => /\.([^./\\]+)$/.exec(ruta.trim())?.[1].toLowerCase() ?? "";
 
@@ -50,15 +57,17 @@ const YA_ES_URL = /^(https?:|data:|blob:|asset:)/i;
 export async function importarImagen(origen: string | File, uso: UsoImagen): Promise<string> {
   if (typeof origen !== "string") {
     if (!esJugador || !conexion) throw "Solo un jugador sube archivos desde el navegador";
-    if (!esImagen(origen.name, "mapa")) throw `Formato de imagen no admitido: ${origen.name}`;
+    if (!EXTENSIONES_SUBIDA.includes(extension(origen.name))) throw `Formato de imagen no admitido: ${origen.name}`;
     const subida = await conexion.subirImagen(origen);
     for (const cb of alImportar) cb(subida);
     return subida;
   }
   // Se rechaza aquí, antes de copiar nada: Rust lo vuelve a comprobar
   if (!esImagen(origen, uso)) {
-    throw `Formato de imagen no admitido para ${uso === "mapa" ? "un mapa" : "una ficha"}: ${origen}`;
+    throw `Formato de imagen no admitido para ${PARA[uso]}: ${origen}`;
   }
+  // Un adjunto del host no pasa por `imagenes/`: se copia a la carpeta de la ficha con `importar_archivo` (ver `EditorFicha.importarArchivos`)
+  if (uso === "adjunto") throw "Una imagen adjunta se importa con la ficha, no con importar_imagen";
   const ruta = await invoke<string>("importar_imagen", { origen, uso });
   // Si esta imagen se borró antes y vuelve a importarse, su miniatura se borró con ella:
   // quien tenga cacheada su miniatura debe olvidarla para pedirla de nuevo.

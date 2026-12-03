@@ -51,6 +51,9 @@ pub const MAX_TEXTO_JUGADOR: usize = crate::tablero_general::archivos::MAX_CARAC
 /// texto y no puede ejecutar nada. Los PDF están prohibidos a propósito (pueden llevar JavaScript, acciones
 /// que lanzan programas y exploits contra el lector) y no se depende de ningún visor.
 pub const ADJUNTOS_DE_JUGADOR: [&str; 1] = ["txt"];
+/// Imágenes que puede tener adjuntas en una ficha: las que sube él (rasterizadas, comprobadas por su contenido y casi siempre
+/// convertidas a WebP por el host; nunca SVG, que puede llevar scripts). Solo llegan por `AdjuntarImagen`.
+pub const IMAGENES_DE_JUGADOR: [&str; 6] = ["webp", "png", "jpg", "jpeg", "gif", "bmp"];
 
 /// Jugadores que puede tener una partida (cada alta es para siempre: sin tope, quien tenga el enlace podría
 /// registrar miles).
@@ -139,12 +142,26 @@ pub fn cambio_permitido(jugador: IdJugador, cambio: &CambioEntidad) -> bool {
     jugador == ID_HOST || !matches!(cambio, CambioEntidad::Propietarios(_) | CambioEntidad::Zona(_))
 }
 
-/// Un jugador solo puede adjuntar archivos de texto (ver `ADJUNTOS_DE_JUGADOR`).
+/// Un jugador solo puede adjuntar archivos de texto (ver `ADJUNTOS_DE_JUGADOR`) e imágenes (`IMAGENES_DE_JUGADOR`).
 pub fn adjunto_permitido_a_jugador(ruta: &str) -> bool {
+    texto_permitido_a_jugador(ruta) || imagen_permitida_a_jugador(ruta)
+}
+
+/// Un adjunto de texto (el único que se lee o se escribe como texto).
+pub fn texto_permitido_a_jugador(ruta: &str) -> bool {
+    extension_en(ruta, &ADJUNTOS_DE_JUGADOR)
+}
+
+/// Un adjunto que es una imagen de las que puede tener un jugador.
+pub fn imagen_permitida_a_jugador(ruta: &str) -> bool {
+    extension_en(ruta, &IMAGENES_DE_JUGADOR)
+}
+
+fn extension_en(ruta: &str, lista: &[&str]) -> bool {
     std::path::Path::new(ruta)
         .extension()
         .and_then(|e| e.to_str())
-        .is_some_and(|e| ADJUNTOS_DE_JUGADOR.contains(&e.to_lowercase().as_str()))
+        .is_some_and(|e| lista.contains(&e.to_lowercase().as_str()))
 }
 
 /// Comprueba la lista de propietarios de una ficha: sin repetidos, sin el host (que no hace falta) y solo
@@ -292,9 +309,14 @@ mod tests {
     }
 
     #[test]
-    fn un_jugador_solo_puede_adjuntar_texto() {
+    fn un_jugador_solo_puede_adjuntar_texto_e_imagenes() {
         assert!(adjunto_permitido_a_jugador("archivos/entidad_1/notas.txt"));
         assert!(adjunto_permitido_a_jugador("archivos/entidad_1/NOTAS.TXT"));
+        assert!(adjunto_permitido_a_jugador("archivos/entidad_1/mapa.webp"));
+        assert!(adjunto_permitido_a_jugador("archivos/entidad_1/foto.PNG"));
+        // Se leen y escriben como texto solo los .txt; una imagen no
+        assert!(texto_permitido_a_jugador("a.txt") && !texto_permitido_a_jugador("a.webp"));
+        assert!(imagen_permitida_a_jugador("a.webp") && !imagen_permitida_a_jugador("a.txt") && !imagen_permitida_a_jugador("a.svg"));
         for malo in ["a.pdf", "a.PDF", "a.exe", "a.svg", "a.html", "a.txt.js", "sin_extension"] {
             assert!(!adjunto_permitido_a_jugador(malo), "{malo}");
         }

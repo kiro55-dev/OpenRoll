@@ -85,6 +85,13 @@
   .quitar-txt:hover { background: #991b1b; }
   textarea { width: 100%; min-height: 240px; resize: vertical; font: 12px/1.45 ui-monospace, "Cascadia Mono", Consolas, monospace; background: #09090b; border: 1px solid #3f3f46; color: white; border-radius: 4px; padding: 8px; }
   textarea:focus { outline: none; border-color: #3b82f6; }
+  section h2.sub { margin-top: 20px; }
+  /* El visor de imágenes: fondo negro y la imagen ENTERA ajustada al hueco (`contain`). Las barras negras salen solas, se adaptan al
+     cambiar el tamaño (con el asa de abajo a la derecha o la ventana) y miden 0 si la proporción coincide */
+  #panel-txt textarea, .visor-img { aspect-ratio: 1 / 1; height: auto; min-height: 240px; box-sizing: border-box; }
+  .visor-img { background: #000; border: 1px solid #3f3f46; border-radius: 4px; overflow: hidden; }
+  .visor-img img { display: block; width: 100%; height: 100%; object-fit: contain; user-select: none; }
+  #panel-txt.sobre .visor-img, #panel-txt.sobre .aviso { outline: 2px solid #3b82f6; }
   .error { color: #f87171; font-size: 12px; }
   /* La cabecera lleva TODO el aire de arriba (la página no tiene padding superior): así, al hacer scroll, se queda quieta con el mismo margen */
   .cabecera { position: sticky; top: 0; z-index: 10; background: #0f0f11; padding: 10px 0; }
@@ -123,10 +130,11 @@
   </section>
 
   <section id="seccion-archivos">
-    <h2>Archivos de texto</h2>
-    <p class="ayuda">Notas de la ficha. Son siempre archivos .txt: se crean, se editan y se renombran aquí, y OpenRoll hace lo mismo con los de la ficha al importar.</p>
+    <h2>Archivos</h2>
+    <p class="ayuda">Notas (.txt) e imágenes de la ficha. Se crean, se editan y se renombran aquí, y OpenRoll hace lo mismo con los de la ficha al importar. Las imágenes se ven enteras, con barras negras si no tienen la proporción del recuadro.</p>
     <div class="pestanas-txt" id="pestanas-txt"></div>
     <div id="panel-txt"></div>
+    <input type="file" id="archivo-img" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" multiple hidden />
   </section>
 </div>
 
@@ -430,26 +438,45 @@
     for (let n = 2; usados.has(c.toLowerCase()); n++) c = base + " (" + n + ")";
     return c;
   }
+  // Textos e imágenes comparten pestañas y recuadro, como en OpenRoll: la pestaña elegida decide qué se ve en el mismo sitio.
+  let tipoActivo = "txt";
   function pintarArchivos() {
     const pestanas = $("pestanas-txt"), panel = $("panel-txt");
     pestanas.replaceChildren();
     panel.replaceChildren();
     if (activo >= archivos.length) activo = Math.max(0, archivos.length - 1);
+    if (activaImg >= imagenes.length) activaImg = Math.max(0, imagenes.length - 1);
+    if (tipoActivo === "txt" && archivos.length === 0 && imagenes.length > 0) tipoActivo = "img";
+    if (tipoActivo === "img" && imagenes.length === 0 && archivos.length > 0) tipoActivo = "txt";
     archivos.forEach((a, i) => {
-      const b = el("button", { type: "button", class: "secundario pestana-txt" + (i === activo ? " activa" : ""), texto: a.nombre + ".txt",
-        onclick: () => { activo = i; pintarArchivos(); } });
+      const b = el("button", { type: "button", class: "secundario pestana-txt" + (tipoActivo === "txt" && i === activo ? " activa" : ""), texto: a.nombre + ".txt",
+        onclick: () => { tipoActivo = "txt"; activo = i; pintarArchivos(); } });
       a.boton = b;
       pestanas.append(b);
     });
-    pestanas.append(el("button", { type: "button", class: "secundario", texto: "+ Nuevo", disabled: archivos.length >= MAX_ARCHIVOS,
+    imagenes.forEach((a, i) => {
+      const b = el("button", { type: "button", class: "secundario pestana-txt" + (tipoActivo === "img" && i === activaImg ? " activa" : ""), texto: a.nombre + "." + extDe(a),
+        onclick: () => { tipoActivo = "img"; activaImg = i; pintarArchivos(); } });
+      a.boton = b;
+      pestanas.append(b);
+    });
+    pestanas.append(el("button", { type: "button", class: "secundario", texto: "Crear txt", disabled: archivos.length >= MAX_ARCHIVOS,
       onclick: () => {
         archivos.push({ original: null, nombre: nombreLibre("Documento", null), contenido: "" });
         activo = archivos.length - 1;
+        tipoActivo = "txt";
         marcar(); pintarArchivos();
         const t = $("panel-txt").querySelector("textarea");
         if (t) t.focus();
       } }));
-    if (archivos.length === 0) { panel.append(el("p", { class: "aviso", texto: "Sin archivos de texto. Pulsa «+ Nuevo» para crear uno." })); return; }
+    pestanas.append(el("button", { type: "button", class: "secundario", texto: "Añadir imagen", disabled: imagenes.length >= MAX_IMAGENES,
+      onclick: () => $("archivo-img").click() }));
+    if (imagenesOmitidas.length > 0) {
+      panel.append(el("p", { class: "aviso", texto: imagenesOmitidas.length + (imagenesOmitidas.length === 1 ? " imagen de la ficha no cabe" : " imágenes de la ficha no caben") +
+        " en esta plantilla (" + imagenesOmitidas.join(", ") + "): se conservan en OpenRoll y no se tocan al importar." }));
+    }
+    if (archivos.length === 0 && imagenes.length === 0) { panel.append(el("p", { class: "aviso", texto: "Sin archivos. Pulsa «+ Nuevo» para crear un texto o «+ Añadir imagen» (o arrastra una aquí)." })); return; }
+    if (tipoActivo === "img") { panelImagen(panel); return; }
     const a = archivos[activo];
     const nombre = el("input", { type: "text", maxlength: MAX_NOMBRE_TXT, "aria-label": "Nombre del archivo",
       oninput: (e) => {
@@ -478,6 +505,94 @@
       for (let n = 2; usados.has(c.toLowerCase()); n++) c = base + " (" + n + ")";
       usados.add(c.toLowerCase());
       return { original: a.original, nombre: c + ".txt", contenido: a.contenido.slice(0, MAX_TEXTO) };
+    });
+  }
+
+  // ---------------------------------------------------------------- imágenes adjuntas
+  // Cada imagen: `original` = su nombre en la ficha al exportar (null: añadida aquí), `nombre` sin la extensión (la decide su tipo) y la
+  // imagen en base64. Si `nombre` + extensión no coincide con `original`, OpenRoll sabe que es un cambio de nombre de ESA imagen. Las que
+  // la ficha tenía y no cupieron en la plantilla van en `imagenes_omitidas` y OpenRoll no las toca al importar.
+  const MAX_IMAGENES = 10, MAX_BYTES_IMAGENES = 6 * 1024 * 1024, MAX_NOMBRE_IMG = 80;
+  const MIME_EXT = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif", "image/bmp": "bmp" };
+  const extDe = (a) => MIME_EXT[a.mime] || "png";
+  const quitarExt = (n) => String(n).replace(/\.[A-Za-z0-9]{1,5}$/, "");
+  const imagenes = (Array.isArray(DATOS.imagenes) ? DATOS.imagenes : [])
+    .filter((a) => a && MIME_EXT[a.mime] && typeof a.datos === "string" && /^[A-Za-z0-9+/=]*$/.test(a.datos))
+    .slice(0, MAX_IMAGENES)
+    .map((a) => ({ original: typeof a.original === "string" ? a.original : null, nombre: quitarExt(a.nombre || "Imagen"), mime: a.mime, datos: a.datos }));
+  const imagenesOmitidas = Array.isArray(DATOS.imagenes_omitidas) ? DATOS.imagenes_omitidas.filter((n) => typeof n === "string").slice(0, 50) : [];
+  let activaImg = 0;
+  const bytesDe = (a) => Math.floor(a.datos.length * 0.75);
+  const bytesImagenes = () => imagenes.reduce((s, a) => s + bytesDe(a), 0);
+  /** El nombre (sin extensión), sin repetirse con las demás imágenes (sin mirar mayúsculas ni la extensión de cada una). */
+  function nombreLibreImg(nombre, mime, excepto) {
+    const ext = MIME_EXT[mime] || "png";
+    const usados = new Set(imagenes.filter((a) => a !== excepto).map((a) => (a.nombre + "." + extDe(a)).toLowerCase()));
+    const base = nombre.trim() || "Imagen";
+    let c = base;
+    for (let n = 2; usados.has((c + "." + ext).toLowerCase()); n++) c = base + " (" + n + ")";
+    return c;
+  }
+  const pintarImagenes = () => pintarArchivos();
+  function panelImagen(panel) {
+    const a = imagenes[activaImg];
+    const nombre = el("input", { type: "text", maxlength: MAX_NOMBRE_IMG, "aria-label": "Nombre de la imagen",
+      oninput: (e) => {
+        const limpio = limpiarNombre(e.target.value).slice(0, MAX_NOMBRE_IMG);
+        if (limpio !== e.target.value) e.target.value = limpio; // nada de puntos: la extensión la decide el tipo de la imagen
+        a.nombre = limpio;
+        if (a.boton) a.boton.textContent = (limpio || "Imagen") + "." + extDe(a);
+        marcar();
+      },
+      onchange: (e) => { a.nombre = nombreLibreImg(limpiarNombre(e.target.value).slice(0, MAX_NOMBRE_IMG), a.mime, a); e.target.value = a.nombre; if (a.boton) a.boton.textContent = a.nombre + "." + extDe(a); marcar(); } });
+    nombre.value = a.nombre;
+    panel.append(el("div", { class: "nombre-txt" }, el("label", { texto: "Nombre" }), nombre, el("span", { class: "unidad", texto: "." + extDe(a) }),
+      el("button", { type: "button", class: "quitar-txt", texto: "Quitar",
+        onclick: () => { imagenes.splice(activaImg, 1); marcar(); pintarArchivos(); } })));
+    // `src` se pone por propiedad (nunca como texto de HTML) y la imagen va entera con `object-fit: contain`
+    const vista = el("img", { alt: a.nombre, draggable: "false" });
+    vista.src = "data:" + a.mime + ";base64," + a.datos;
+    panel.append(el("div", { class: "visor-img" }, vista));
+  }
+  /** Añade imágenes (elegidas o arrastradas): se guardan tal cual si cumplen los límites de OpenRoll y, si no, se redibujan lo justo. */
+  async function anadirImagenes(archivos) {
+    for (const archivo of archivos) {
+      if (!/^image\//.test(archivo.type) && !/\.(png|jpe?g|webp|gif|bmp)$/i.test(archivo.name)) continue;
+      if (imagenes.length >= MAX_IMAGENES) { error("Una ficha lleva como mucho " + MAX_IMAGENES + " imágenes."); break; }
+      const hueco = Math.min(MAX_BYTES_FOTO, MAX_BYTES_IMAGENES - bytesImagenes());
+      if (hueco < 16 * 1024) { error("No caben más imágenes: se llegó al máximo de " + MAX_BYTES_IMAGENES / (1024 * 1024) + " MB en total."); break; }
+      try {
+        const url = await prepararFoto(archivo, hueco);
+        const mime = url.slice(5, url.indexOf(";"));
+        if (!MIME_EXT[mime]) throw new Error("formato no admitido");
+        const stem = limpiarNombre(quitarExt(archivo.name)).slice(0, MAX_NOMBRE_IMG) || "Imagen";
+        imagenes.push({ original: null, nombre: nombreLibreImg(stem, mime, null), mime, datos: url.slice(url.indexOf(",") + 1) });
+        activaImg = imagenes.length - 1;
+        tipoActivo = "img";
+        marcar(); error("");
+      } catch (err) {
+        error("No se pudo añadir «" + archivo.name + "»: " + (err && err.message ? err.message : err));
+      }
+    }
+    pintarImagenes();
+  }
+  $("archivo-img").addEventListener("change", (e) => { anadirImagenes([...e.target.files]); e.target.value = ""; });
+  $("panel-txt").addEventListener("dragover", (e) => { e.preventDefault(); $("panel-txt").classList.add("sobre"); });
+  $("panel-txt").addEventListener("dragleave", () => $("panel-txt").classList.remove("sobre"));
+  $("panel-txt").addEventListener("drop", (e) => {
+    e.preventDefault();
+    $("panel-txt").classList.remove("sobre");
+    if (e.dataTransfer && e.dataTransfer.files.length) anadirImagenes([...e.dataTransfer.files]);
+  });
+  /** Las imágenes tal como se guardan: nombre con la extensión de su tipo, sin repetirse. */
+  function imagenesGuardadas() {
+    const usados = new Set();
+    return imagenes.map((a) => {
+      const ext = extDe(a), base = limpiarNombre(a.nombre).trim().slice(0, MAX_NOMBRE_IMG) || "Imagen";
+      let c = base;
+      for (let n = 2; usados.has((c + "." + ext).toLowerCase()); n++) c = base + " (" + n + ")";
+      usados.add((c + "." + ext).toLowerCase());
+      return { original: a.original, nombre: c + "." + ext, mime: a.mime, datos: a.datos };
     });
   }
 
@@ -564,12 +679,12 @@
     return new Promise((ok, mal) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => mal(new Error("No es una imagen válida")); i.src = src; });
   }
   /** La foto tal cual, salvo que pase de los límites de OpenRoll (o no sea un formato que admita): entonces se redibuja lo justo. */
-  async function prepararFoto(blob) {
+  async function prepararFoto(blob, maxBytes = MAX_BYTES_FOTO) {
     let url = await leerComoDataUrl(blob);
     const i = await cargar(url);
     let ancho = i.naturalWidth || 512, alto = i.naturalHeight || 512;
     const cabe = () => ancho <= MAX_LADO_FOTO && alto <= MAX_LADO_FOTO && ancho * alto <= MAX_PIXELES_FOTO;
-    if (MIME_ADMITIDOS.includes(blob.type) && blob.size <= MAX_BYTES_FOTO && cabe()) return url;
+    if (MIME_ADMITIDOS.includes(blob.type) && blob.size <= maxBytes && cabe()) return url;
     let escala = Math.min(1, MAX_LADO_FOTO / ancho, MAX_LADO_FOTO / alto, Math.sqrt(MAX_PIXELES_FOTO / (ancho * alto)));
     const tipo = blob.type === "image/png" || !MIME_ADMITIDOS.includes(blob.type) ? "image/png" : "image/jpeg";
     for (let intento = 0; intento < 8; intento++) {
@@ -578,7 +693,7 @@
       lienzo.height = Math.max(1, Math.floor(alto * escala));
       lienzo.getContext("2d").drawImage(i, 0, 0, lienzo.width, lienzo.height);
       url = lienzo.toDataURL(tipo === "image/png" && intento > 1 ? "image/jpeg" : tipo, 0.92);
-      if (url.length * 0.75 <= MAX_BYTES_FOTO) return url;
+      if (url.length * 0.75 <= maxBytes) return url;
       escala *= 0.8;
     }
     throw new Error("La imagen es demasiado grande");
@@ -648,7 +763,9 @@
         })
       },
       foto: estado.foto,
-      archivos: archivosGuardados()
+      archivos: archivosGuardados(),
+      imagenes: imagenesGuardadas(),
+      imagenes_omitidas: imagenesOmitidas // las de la ficha que no cupieron: OpenRoll las conserva al importar
     };
   }
   async function fotoAdmitida() {
@@ -809,6 +926,7 @@
   campos();
   variables();
   pintarArchivos();
+  pintarImagenes();
   pintarFoto();
 })();
 </script>

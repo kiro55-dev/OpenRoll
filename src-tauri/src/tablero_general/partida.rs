@@ -1626,6 +1626,25 @@ pub async fn importar_archivo(
     .map_err(|e| format!("Fallo al importar archivo: {e}"))?
 }
 
+/// Adjunta a una ficha una imagen que llega en memoria como base64 (la que trae una plantilla HTML): se valida, se convierte a WebP si se
+/// puede y se guarda en la carpeta de la ficha. Solo del host; un jugador usa `AdjuntarImagen` (sube la imagen y luego la adjunta).
+#[tauri::command]
+pub fn adjuntar_imagen_base64(entidad: Entidad, nombre: String, datos: String, state: State<'_, AppState>) -> Result<ArchivoAdjunto, String> {
+    use base64::Engine;
+    // Antes de decodificar: el base64 de 8 MiB son ~11 MB de texto
+    if datos.len() > crate::tablero_general::imagenes::MAX_BYTES_SUBIDA / 3 * 4 + 8 {
+        return Err("La imagen es demasiado grande".into());
+    }
+    let bytes = base64::engine::general_purpose::STANDARD.decode(datos.trim()).map_err(|_| "La imagen está dañada".to_string())?;
+    adjuntar_imagen_en(entidad, &nombre, &bytes, &state).map(|(a, _)| a)
+}
+
+/// Lo que hacen `adjuntar_imagen_base64` y la petición `AdjuntarImagen` de un jugador. Devuelve también los bytes guardados.
+pub fn adjuntar_imagen_en(entidad: Entidad, nombre: &str, bytes: &[u8], state: &AppState) -> Result<(ArchivoAdjunto, u64), String> {
+    comprobar_ficha_usable(state, entidad.id)?;
+    archivos::importar_bytes_imagen(&state.almacen.dir(), entidad, bytes, nombre)
+}
+
 #[tauri::command]
 pub fn crear_documento_texto(entidad: Entidad, state: State<'_, AppState>) -> Result<ArchivoAdjunto, String> {
     crear_documento_texto_en(entidad, &state)

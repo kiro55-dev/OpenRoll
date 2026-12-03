@@ -21,8 +21,8 @@ export const FORMATO_PLANTILLA = "openroll-plantilla";
 export const VERSION_PLANTILLA = 1;
 /** Donde van los datos dentro del HTML. */
 const MARCA_DATOS = "__DATOS_OPENROLL__";
-/** Tope del archivo que se acepta (la foto va entera dentro). */
-export const MAX_BYTES_PLANTILLA = 16 * 1024 * 1024;
+/** Tope del archivo que se acepta (la foto y las imágenes adjuntas van enteras dentro: `plantilla::MAX_BYTES_LEER` en Rust). */
+export const MAX_BYTES_PLANTILLA = 24 * 1024 * 1024;
 /** Tope de la foto ya decodificada (el de una subida: `imagenes::MAX_BYTES_SUBIDA`). */
 export const MAX_BYTES_FOTO = 8 * 1024 * 1024;
 /** Formatos de foto que acepta la app (rasterizados: nada de SVG). */
@@ -36,6 +36,10 @@ export const MIME_FOTO: Record<string, string> = {
 /** Tope de archivos de texto de una ficha y de caracteres de cada uno (`MAX_ARCHIVOS_TEXTO` y `MAX_CARACTERES_TEXTO` en Rust: el mismo para todo el programa). */
 export const MAX_ARCHIVOS_TEXTO = 20;
 export const MAX_CARACTERES_ARCHIVO = 100_000;
+/** Imágenes adjuntas que puede llevar una plantilla y lo que pueden pesar todas juntas (ya decodificadas). Si la ficha tiene más, las que no
+ *  caben se anotan en `imagenes_omitidas` y la importación no las toca. */
+export const MAX_IMAGENES_PLANTILLA = 10;
+export const MAX_BYTES_IMAGENES_PLANTILLA = 6 * 1024 * 1024;
 /** Caracteres del nombre de un archivo de texto, sin la extensión (`MAX_NOMBRE_ARCHIVO` en Rust). */
 export const MAX_NOMBRE_ARCHIVO_TEXTO = 100;
 const MAX_STEM_ARCHIVO = 100;
@@ -100,6 +104,18 @@ export interface ArchivoPlantilla {
   contenido: string;
 }
 
+/**
+ * Una imagen adjunta de la ficha dentro de la plantilla (mismo trato que un `.txt`: `original` es el nombre que tenía en la ficha al
+ * exportar, null si se añadió en la plantilla, y `nombre` el de ahora, con su extensión). La imagen va dentro del HTML en base64.
+ */
+export interface ImagenPlantilla {
+  original: string | null;
+  nombre: string;
+  mime: string;
+  /** La imagen en base64 (sin el prefijo `data:`). */
+  datos: string;
+}
+
 /** Lo que va dentro del HTML. */
 export interface DatosPlantilla {
   formato: string;
@@ -126,6 +142,10 @@ export interface DatosPlantilla {
   foto: FotoPlantilla | null;
   /** Los archivos de texto de la ficha. Una plantilla de antes de este apartado no lo trae: en ese caso no se tocan los de la ficha. */
   archivos: ArchivoPlantilla[];
+  /** Las imágenes adjuntas de la ficha. Una plantilla de antes de este apartado no lo trae: en ese caso no se tocan las de la ficha. */
+  imagenes?: ImagenPlantilla[];
+  /** Nombres de imágenes de la ficha que no cupieron en `imagenes` (por tamaño o formato): al importar se conservan. */
+  imagenes_omitidas?: string[];
   /** Las macros asociadas a la ficha (las del conjunto entero, si las hay, van dentro de `definicion_conjunto`). */
   macros?: MacroPlantilla[];
 }
@@ -155,6 +175,10 @@ export interface PlantillaLeida {
   foto: FotoPlantilla | null;
   /** `null` = la plantilla no lleva archivos de texto (no se toca ninguno). */
   archivos: ArchivoPlantilla[] | null;
+  /** `null` = la plantilla no lleva imágenes adjuntas (no se toca ninguna). */
+  imagenes: ImagenPlantilla[] | null;
+  /** Las imágenes de la ficha que la plantilla no pudo llevar (se conservan al importar). */
+  imagenesOmitidas: string[];
   /** Las macros de la ficha (vacío si no trae ninguna). */
   macros: MacroPlantilla[];
   nombresVariables: Map<number, string>;
@@ -179,6 +203,8 @@ export function datosDePlantilla(p: {
   idFicha?: number | null;
   foto?: FotoPlantilla | null;
   archivos?: ArchivoPlantilla[];
+  imagenes?: ImagenPlantilla[];
+  imagenesOmitidas?: string[];
   definicionConjunto?: Record<string, unknown> | null;
   macros?: MacroPlantilla[];
 }): DatosPlantilla {
@@ -224,6 +250,8 @@ export function datosDePlantilla(p: {
       : null,
     foto: p.foto ?? null,
     archivos: p.archivos ?? [],
+    // Solo una plantilla de una ficha lleva imágenes (la en blanco no: así no se toca nada al importarla)
+    ...(p.imagenes ? { imagenes: p.imagenes, imagenes_omitidas: p.imagenesOmitidas ?? [] } : {}),
     macros: (p.macros ?? []).slice(0, MAX_MACROS_PLANTILLA)
   };
 }
@@ -264,23 +292,32 @@ const objeto = (v: unknown, que: string): Record<string, unknown> => {
  * la app por si alguien edita la plantilla a mano; la plantilla ya no deja escribir otra cosa.
  */
 export function nombreTxt(nombre: string): string {
+  return nombreConExtension(nombre, "txt", "Documento");
+}
+
+/** Lo mismo para una imagen adjunta: el nombre limpio con la extensión que dice su tipo (`ext`, de `MIME_FOTO`). */
+export function nombreImagen(nombre: string, ext: string): string {
+  return nombreConExtension(nombre, ext, "Imagen");
+}
+
+function nombreConExtension(nombre: string, ext: string, porDefecto: string): string {
   let n = String(nombre)
     .replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, "")
     .replace(/[\\/:*?"<>|]+/g, "_")
     .trim();
-  const conTxt = /^(.*)\.txt$/i.exec(n);
+  const conExt = new RegExp(`^(.*)\\.${ext}$`, "i").exec(n);
   const conOtra = /^(.*\S)\.[^.\s]+$/.exec(n);
-  n = conTxt ? conTxt[1] : conOtra ? conOtra[1] : n;
+  n = conExt ? conExt[1] : conOtra ? conOtra[1] : n;
   n = n.replace(/[.\s]+$/, "").slice(0, MAX_STEM_ARCHIVO).replace(/[.\s]+$/, "");
-  if (!n) n = "Documento";
+  if (!n) n = porDefecto;
   if (RESERVADOS_WINDOWS.has(n.toLowerCase())) n = `_${n}`;
-  return `${n}.txt`;
+  return `${n}.${ext}`;
 }
 
 /** Un nombre que no choque (sin mirar mayúsculas) con los `usados`: «Notas.txt» → «Notas (2).txt». */
 function nombreLibre(nombre: string, usados: Set<string>): string {
   let candidato = nombre;
-  for (let n = 2; usados.has(candidato.toLowerCase()); n++) candidato = nombre.replace(/\.txt$/i, ` (${n}).txt`);
+  for (let n = 2; usados.has(candidato.toLowerCase()); n++) candidato = nombre.replace(/(\.[^.]*)$/, ` (${n})$1`);
   return candidato;
 }
 
@@ -331,6 +368,8 @@ export function leerPlantilla(html: string): PlantillaLeida {
     ficha: d.ficha === null || d.ficha === undefined ? null : leerFicha(objeto(d.ficha, "ficha")),
     foto: d.foto === null || d.foto === undefined ? null : leerFoto(objeto(d.foto, "foto")),
     archivos: d.archivos === null || d.archivos === undefined ? null : leerArchivos(d.archivos),
+    imagenes: d.imagenes === null || d.imagenes === undefined ? null : leerImagenes(d.imagenes),
+    imagenesOmitidas: leerOmitidas(d.imagenes_omitidas),
     macros: d.macros === null || d.macros === undefined ? [] : leerMacros(d.macros),
     nombresVariables,
     nombresParametros
@@ -390,6 +429,53 @@ function leerArchivos(v: unknown): ArchivoPlantilla[] {
     if (original) originales.add(original.toLowerCase());
     return { original, nombre, contenido };
   });
+}
+
+/**
+ * Las imágenes adjuntas de la plantilla (entrada NO fiable, como la foto): ≤ 10, solo formatos rasterizados, base64 de verdad y todas juntas
+ * ≤ 6 MiB. El nombre sale limpio y con la extensión de su tipo, sin repetirse. Rust vuelve a comprobar el contenido real al guardarlas.
+ */
+function leerImagenes(v: unknown): ImagenPlantilla[] {
+  if (!Array.isArray(v) || v.length > MAX_IMAGENES_PLANTILLA) throw new Error(`La plantilla no puede llevar más de ${MAX_IMAGENES_PLANTILLA} imágenes`);
+  const usados = new Set<string>();
+  const originales = new Set<string>();
+  let total = 0;
+  return v.map((x) => {
+    const a = objeto(x, "imagen");
+    const ext = typeof a.mime === "string" ? MIME_FOTO[a.mime] : undefined;
+    if (!ext || typeof a.datos !== "string" || typeof a.nombre !== "string") throw new Error("La plantilla está dañada (imagen)");
+    // Antes de mirar nada más: el base64 de todas las imágenes no puede pasar de lo permitido (y no se recorta en silencio)
+    if (a.datos.length > Math.ceil((MAX_BYTES_IMAGENES_PLANTILLA * 4) / 3) + 8) {
+      throw new Error(`Las imágenes de la plantilla no pueden pasar de ${MAX_BYTES_IMAGENES_PLANTILLA / (1024 * 1024)} MB`);
+    }
+    if (!/^[A-Za-z0-9+/=\s]*$/.test(a.datos)) throw new Error("La plantilla está dañada (imagen)");
+    total += a.datos.length * 0.75;
+    if (total > MAX_BYTES_IMAGENES_PLANTILLA + 4 * MAX_IMAGENES_PLANTILLA) {
+      throw new Error(`Las imágenes de la plantilla no pueden pasar de ${MAX_BYTES_IMAGENES_PLANTILLA / (1024 * 1024)} MB`);
+    }
+    const nombre = nombreLibre(nombreImagen(a.nombre, ext), usados);
+    usados.add(nombre.toLowerCase());
+    // El nombre que tenía en la ficha: sirve para saber a qué adjunto se refiere; uno solo puede reclamarlo
+    let original: string | null = typeof a.original === "string" && a.original.trim() ? nombreLimpio(a.original) : null;
+    if (original && originales.has(original.toLowerCase())) original = null;
+    if (original) originales.add(original.toLowerCase());
+    return { original, nombre, mime: a.mime as string, datos: a.datos.replace(/\s+/g, "") };
+  });
+}
+
+/** Un nombre de archivo tal como está en la ficha (para unirlo con su adjunto): sin rutas, control ni invisibles. */
+function nombreLimpio(nombre: string): string {
+  return nombre
+    .replace(/[\u0000-\u001f\u007f​-‏‪-‮⁦-⁩﻿]/g, "")
+    .replace(/[\\/:*?"<>|]+/g, "_")
+    .trim()
+    .slice(0, 120);
+}
+
+/** Los nombres de las imágenes de la ficha que la plantilla no pudo llevar (sin lista: ninguna). */
+function leerOmitidas(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  return v.slice(0, 50).filter((n): n is string => typeof n === "string").map(nombreLimpio);
 }
 
 /** Las macros de la plantilla (entrada NO fiable): solo nombre y código de texto, con los topes de Rust, que las vuelve a comprobar. */

@@ -911,6 +911,21 @@ impl Red {
         self.dentro().as_ref().and_then(|s| s.subidas.get(&jugador).cloned()).unwrap_or_default()
     }
 
+    /// Suelta una imagen subida que ya cumplió (la adjuntó a una ficha, que guardó su propia copia): deja de ser «suya» y se borra del
+    /// disco si la partida no la usa. Sin `dentro` cogido al borrar (orden estado → red).
+    pub(crate) fn soltar_subida(&self, jugador: IdJugador, ruta: &str) {
+        let dir = {
+            let mut dentro = self.dentro();
+            let Some(s) = dentro.as_mut() else { return };
+            let quitada = s.subidas.get_mut(&jugador).is_some_and(|suyas| suyas.remove(ruta));
+            if !quitada {
+                return;
+            }
+            s.dir.clone()
+        };
+        self.descartar_subidas(&dir, vec![ruta.to_string()]);
+    }
+
     /// Anota una imagen subida. `Err` si ya subió demasiadas.
     pub(crate) fn anotar_subida(&self, jugador: IdJugador, ruta: String) -> Result<(), String> {
         let mut dentro = self.dentro();

@@ -4,9 +4,10 @@
 <script lang="ts">
   import { ayuda } from "$lib/ajustesVista.svelte";
   import { tick } from "svelte";
-  import { esTexto, nombreArchivo, type EditorFicha } from "$lib/editorFicha.svelte";
+  import { esImagenAdjunta, esTexto, nombreArchivo, type EditorFicha } from "$lib/editorFicha.svelte";
   import { esJugador } from "$lib/modo";
-  import { zonaSoltar, esCualquierArchivo } from "$lib/arrastreSO";
+  import { urlDeImagen } from "$lib/imagenes";
+  import { zonaSoltar, esCualquierArchivo, esImagenArrastrada } from "$lib/arrastreSO";
   import { MAX_CARACTERES_ARCHIVO } from "$lib/plantillaFicha";
 
   /** `grande`: el visor ocupa todo el hueco que le deje la ventana (pestaña «Archivos»), en vez de 100 px. */
@@ -136,7 +137,8 @@
   }
 </script>
 
-<div class="zona-archivos" class:grande use:zonaSoltar={{ acepta: (a) => !esJugador && a.some(esCualquierArchivo) }}>
+<!-- El host adjunta cualquier archivo; un jugador, solo imágenes (se suben y el host las convierte a WebP) -->
+<div class="zona-archivos" class:grande use:zonaSoltar={{ acepta: (a) => (esJugador ? a.some((x) => esImagenArrastrada(x, "mapa")) : a.some(esCualquierArchivo)) }}>
   <div class="barra-pestanas">
     {#if puedeIzq}
       <button type="button" class="btn-flecha" onclick={() => desplazar(-100)} title={ayuda("Desplazar a la izquierda")}>◀</button>
@@ -195,14 +197,23 @@
       <button type="button" class="btn-flecha" onclick={() => desplazar(100)} title={ayuda("Desplazar a la derecha")}>▶</button>
     {/if}
 
+    <button type="button" class="btn-anadir" onclick={() => editor.elegirImagenes()} title={ayuda("Adjuntar una imagen (también se puede arrastrar aquí)")}>+ Imagen</button>
     <button type="button" class="btn-anadir" onclick={() => editor.crearTexto()} title={ayuda("Crear documento .txt")}>+</button>
   </div>
 
   <div class="visor">
     {#if editor.adjuntos.length === 0}
       <div class="placeholder">
-        <span>Sin archivos adjuntos. Arrastra archivos aquí o pulsa + para crear uno.</span>
+        <span>Sin archivos adjuntos. Arrastra {esJugador ? "imágenes" : "archivos"} aquí o pulsa + para crear un texto.</span>
       </div>
+    {:else if ruta && esImagenAdjunta(ruta)}
+      <!-- Fondo negro y `contain`: la imagen entera se ajusta al hueco y las barras negras se adaptan solas al cambiar el tamaño de la
+           ventana (miden 0 si la proporción coincide) -->
+      {#key ruta}
+        <div class="visor-imagen">
+          <img src={urlDeImagen(ruta)} alt={nombreArchivo(ruta)} draggable="false" />
+        </div>
+      {/key}
     {:else if ruta && esTexto(ruta)}
       {#if ruta in editor.textos}
         <textarea
@@ -278,7 +289,9 @@
   .visor { height: 100px; padding: 4px; }
   .grande { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; }
   .grande .visor { flex: 1 1 340px; height: auto; min-height: 120px; display: flex; flex-direction: column; }
-  .grande textarea, .grande .placeholder { flex: 1 1 auto; height: auto; min-height: 0; }
+  .grande textarea, .grande .placeholder, .grande .visor-imagen { flex: 1 1 auto; height: auto; min-height: 0; }
+  .visor-imagen { width: 100%; height: 100%; box-sizing: border-box; background: #000; border-radius: 3px; overflow: hidden; }
+  .visor-imagen img { display: block; width: 100%; height: 100%; object-fit: contain; user-select: none; }
   textarea {
     width: 100%; height: 100%; box-sizing: border-box; resize: none; outline: none;
     background: transparent; border: none; color: #e4e4e7; font-family: inherit; font-size: 11px;
