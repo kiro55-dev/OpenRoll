@@ -11,6 +11,8 @@
   import { moverVentana } from "$lib/moverVentana";
   import { redimensionable } from "$lib/redimensionarVentana";
   import { arrastre } from "$lib/arrastreFicha.svelte";
+  import { AutocompletadoTirada } from "$lib/autocompletarTirada.svelte";
+  import ListaSugerencias from "../comunes/ListaSugerencias.svelte";
 
   let { onCerrar }: { onCerrar: () => void } = $props();
 
@@ -18,6 +20,8 @@
   let campo = $state<HTMLInputElement | null>(null);
   let pos = $state({ x: 420, y: 90 });
   let tirada = $state("");
+  // Autocompletado de variables y @parámetros en la tirada de iniciativa, como en el chat
+  const auto = new AutocompletadoTirada(() => campo, () => tirada, (t) => (tirada = t));
   let empezando = $state(false);
   let aviso = $state("");
 
@@ -181,7 +185,14 @@
       bind:this={campo}
       title={ayuda("Cada ficha tira con SUS variables y parámetros visuales (con @: 1d20 + @velocidad), como en cualquier tirada del chat. Se ordenan de mayor a menor; en un empate se respeta el orden que ya tenían. Vacío: no se reordenan")}
       bind:value={tirada}
+      autocomplete="off"
+      oninput={() => auto.recalcular()}
+      onclick={() => auto.recalcular()}
+      onkeyup={(e) => auto.alSoltarTecla(e)}
+      onblur={() => auto.cerrar()}
+      onkeydown={(e) => auto.alTeclear(e)}
     />
+    <ListaSugerencias {auto} ancla={campo} />
     <p class="ayuda">
       Participan las fichas puestas en este mapa que no están ocultas. Se manda al chat como «<b>{comando}</b>»; con «Terminar» acaba.
     </p>

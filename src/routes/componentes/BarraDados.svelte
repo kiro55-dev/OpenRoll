@@ -7,12 +7,20 @@
 <script>
   import { ayuda } from "$lib/ajustesVista.svelte";
   import { tiradas } from "$lib/tiradas.svelte";
+  import { AutocompletadoTirada } from "$lib/autocompletarTirada.svelte";
+  import ListaSugerencias from "./comunes/ListaSugerencias.svelte";
   let { onSumarAlChat, onRestarDelChat, onLanzarTirada } = $props();
 
   // Un número o texto del chat (f, -fuerza...): se pega a la tirada al tirar
   let bonificador = $state("");
   // Con qué se compara la tirada (un número o una variable: 12, acro...): se pega a la derecha de la comparación al tirar
   let objetivo = $state("");
+
+  // Autocompletado (variables y @parámetros) en el bonificador y en el objetivo, como en el chat
+  let campoBonificador = $state(/** @type {HTMLInputElement | null} */ (null));
+  let campoObjetivo = $state(/** @type {HTMLInputElement | null} */ (null));
+  const autoBonificador = new AutocompletadoTirada(() => campoBonificador, () => bonificador, (t) => (bonificador = t));
+  const autoObjetivo = new AutocompletadoTirada(() => campoObjetivo, () => objetivo, (t) => (objetivo = t));
 
   let dados = $state([
     { tipo: "d4", cantidad: 1, color: "#22c55e" },
@@ -111,8 +119,18 @@
       aria-label="Objetivo de la comparación"
       title={ayuda("Con qué se compara: un número o una variable (12, acro...). Se añade a la derecha de la comparación al tirar; si ya has escrito uno en el chat, vale ese")}
       bind:value={objetivo}
-      onkeydown={(e) => e.key === "Enter" && lanzar()}
+      bind:this={campoObjetivo}
+      autocomplete="off"
+      oninput={() => autoObjetivo.recalcular()}
+      onclick={() => autoObjetivo.recalcular()}
+      onkeyup={(e) => autoObjetivo.alSoltarTecla(e)}
+      onblur={() => autoObjetivo.cerrar()}
+      onkeydown={(e) => {
+        if (autoObjetivo.alTeclear(e)) return;
+        if (e.key === "Enter") lanzar();
+      }}
     />
+    <ListaSugerencias auto={autoObjetivo} ancla={campoObjetivo} />
   </div>
 
   <div class="bonif">
@@ -122,8 +140,18 @@
       placeholder=""
       title={ayuda("Un número o una variable (f, -fuerza...): se suma a la tirada (a la izquierda de la comparación) como si lo escribieras en el chat")}
       bind:value={bonificador}
-      onkeydown={(e) => e.key === "Enter" && lanzar()}
+      bind:this={campoBonificador}
+      autocomplete="off"
+      oninput={() => autoBonificador.recalcular()}
+      onclick={() => autoBonificador.recalcular()}
+      onkeyup={(e) => autoBonificador.alSoltarTecla(e)}
+      onblur={() => autoBonificador.cerrar()}
+      onkeydown={(e) => {
+        if (autoBonificador.alTeclear(e)) return;
+        if (e.key === "Enter") lanzar();
+      }}
     />
+    <ListaSugerencias auto={autoBonificador} ancla={campoBonificador} />
   </div>
 
   <button class="btn-tirar" onclick={lanzar}>
