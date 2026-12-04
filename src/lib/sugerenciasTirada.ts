@@ -51,6 +51,41 @@ export function terminoEnCursor(texto: string, cursor: number): TerminoEnCursor 
   return null;
 }
 
+/** Letras, cifras y `_`: lo que puede llevar el nombre de un `@parámetro` o una `.variable` en una macro (lexico.rs, `es_de_nombre`). */
+const DE_NOMBRE = /[\p{L}\p{N}_]/u;
+
+/**
+ * El término bajo el cursor al escribir una MACRO (un texto de varias líneas, ver docs/macros.md): `@param`, `@param.max` y `.variable`
+ * (también `ENTITIES@param` y `ENTITIES.variable`). Los nombres son UNA palabra, sin espacios. Dentro de un comentario (`#`) o de un
+ * texto entre comillas no se sugiere nada. `fin` es el cursor.
+ */
+export function terminoDeMacro(texto: string, cursor: number): TerminoEnCursor | null {
+  const hasta = texto.slice(0, Math.max(0, Math.min(cursor, texto.length)));
+  const linea = hasta.slice(hasta.lastIndexOf("\n") + 1);
+  if (linea.includes("#") || (linea.match(/"/g)?.length ?? 0) % 2 === 1) return null;
+  const palabraAntes = (fin: number) => {
+    let i = fin;
+    while (i > 0 && DE_NOMBRE.test(hasta[i - 1])) i--;
+    return i;
+  };
+  const inicioNombre = palabraAntes(hasta.length);
+  const consulta = hasta.slice(inicioNombre);
+  const previo = hasta[inicioNombre - 1];
+  if (previo === "@") return { inicio: inicioNombre - 1, fin: hasta.length, consulta, tipo: "parametro" };
+  if (previo !== ".") return null;
+  // `@vida.ma`: el sufijo `.max` de un parámetro
+  const inicioParametro = palabraAntes(inicioNombre - 1);
+  if (inicioParametro < inicioNombre - 1 && hasta[inicioParametro - 1] === "@") {
+    return { inicio: inicioParametro - 1, fin: hasta.length, consulta: `${hasta.slice(inicioParametro, inicioNombre - 1)}.${consulta}`, tipo: "parametro" };
+  }
+  // `.variable`: tras espacio, operador, `(`, el principio o la palabra ENTITIES (no tras un número ni otra palabra)
+  const antes = hasta.slice(0, inicioNombre - 1);
+  if (antes === "" || /[\s(+\-*/<>=!,;\[]$/.test(antes) || /(^|[^\p{L}\p{N}_])entities$/iu.test(antes)) {
+    return { inicio: inicioNombre, fin: hasta.length, consulta, tipo: "variable" };
+  }
+  return null;
+}
+
 /** 0 = empieza por la consulta, 1 = empieza una palabra, 2 = la contiene, `null` = no coincide. */
 function puntuar(candidato: string, consulta: string): number | null {
   const c = normalizar(candidato);
@@ -61,21 +96,33 @@ function puntuar(candidato: string, consulta: string): number | null {
 }
 
 /** Los parámetros o variables que encajan con lo escrito, los mejores primero. Una lista vacía = no abrir nada. */
-export function sugerencias(termino: TerminoEnCursor, parametros: readonly DefinicionParametro[], variables: readonly DefinicionVariable[]): Sugerencia[] {
-  const q = normalizar(termino.consulta);
+export function sugerencias(
+  termino: TerminoEnCursor,
+  parametros: readonly DefinicionParametro[],
+  variables: readonly DefinicionVariable[],
+  /** En una macro los nombres son una palabra (sin espacios), valen también los parámetros de texto y `@nombre`/`@tipo`, y `.` abre todas las variables. */
+  enMacro = false
+): Sugerencia[] {
+  const q = enMacro ? termino.consulta.replaceAll(/\s/g, "").toLowerCase() : normalizar(termino.consulta);
+  const junto = (t: string) => (enMacro ? t.replaceAll(/\s/g, "") : t);
   const candidatos: { s: Sugerencia; nombres: string[] }[] = [];
   if (termino.tipo === "parametro") {
     for (const p of parametros) {
-      // Un parámetro de texto no se puede tirar
-      if (typeof p.valor_por_defecto !== "object" || !("Numero" in p.valor_por_defecto)) continue;
-      candidatos.push({ s: { etiqueta: `@${p.clave}`, detalle: p.tiene_maximo ? "valor actual" : "valor", insertar: `@${p.clave}` }, nombres: [p.clave] });
-      if (p.tiene_maximo) candidatos.push({ s: { etiqueta: `@${p.clave}.max`, detalle: "máximo", insertar: `@${p.clave}.max` }, nombres: [`${p.clave}.max`] });
+      const clave = junto(p.clave);
+      const numerico = typeof p.valor_por_defecto === "object" && "Numero" in p.valor_por_defecto;
+      // Un parámetro de texto no se puede tirar (en una macro sí se compara: `@raza = "elfo"`)
+      if (!numerico && !enMacro) continue;
+      candidatos.push({ s: { etiqueta: `@${clave}`, detalle: !numerico ? "texto" : p.tiene_maximo ? "valor actual" : "valor", insertar: `@${clave}` }, nombres: [clave] });
+      if (numerico && p.tiene_maximo) candidatos.push({ s: { etiqueta: `@${clave}.max`, detalle: "máximo", insertar: `@${clave}.max` }, nombres: [`${clave}.max`] });
+    }
+    if (enMacro) {
+      for (const f of ["nombre", "tipo"]) candidatos.push({ s: { etiqueta: `@${f}`, detalle: "texto de la ficha", insertar: `@${f}` }, nombres: [f] });
     }
   } else {
-    if (!q) return [];
+    if (!q && !enMacro) return [];
     // Una variable se escribe por su abreviatura (o por su nombre si no tiene): solo cuenta lo que EMPIEZA igual que eso
     for (const v of variables) {
-      const etiqueta = etiquetaVariable(v);
+      const etiqueta = junto(etiquetaVariable(v));
       candidatos.push({ s: { etiqueta, detalle: v.abreviatura ? v.nombre : "", insertar: etiqueta }, nombres: [etiqueta] });
     }
   }
@@ -89,7 +136,7 @@ export function sugerencias(termino: TerminoEnCursor, parametros: readonly Defin
     .map((x) => x.c.s);
   // Ya está escrito entero y no hay más que elegir: nada que ofrecer
   const escrito = termino.tipo === "parametro" ? `@${termino.consulta}` : termino.consulta;
-  if (puntuados.length === 1 && normalizar(puntuados[0].insertar) === normalizar(escrito)) return [];
+  if (puntuados.length === 1 && normalizar(puntuados[0].insertar) === normalizar(junto(escrito))) return [];
   return puntuados;
 }
 

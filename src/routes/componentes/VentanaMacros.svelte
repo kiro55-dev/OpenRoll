@@ -11,6 +11,8 @@
   import { CODIGO_NUEVA_MACRO, esGeneral, macros, macrosDeLaVentana, nombreNuevaMacro, type Comprobacion } from "$lib/macros.svelte";
   import { partida } from "$lib/partida.svelte";
   import { conjuntoActual } from "$lib/plantillaIo";
+  import { AutocompletadoTirada } from "$lib/autocompletarTirada.svelte";
+  import ListaSugerencias from "./comunes/ListaSugerencias.svelte";
 
   let { onCerrar }: { onCerrar: () => void } = $props();
 
@@ -36,6 +38,9 @@
   let idActual = $state(0);
   let nombre = $state("");
   let codigo = $state("");
+  let campoCodigo = $state<HTMLTextAreaElement | null>(null);
+  // Autocompletado al escribir `@` (parámetros) o `.` (variables) en el código
+  const auto = new AutocompletadoTirada(() => campoCodigo, () => codigo, (t) => (codigo = t), true);
   let nombreAplicado = $state("");
   let comprobacion = $state<Comprobacion | null>(null);
   let errorCodigo = $state("");
@@ -309,10 +314,19 @@
         class="codigo"
         spellcheck="false"
         bind:value={codigo}
+        bind:this={campoCodigo}
         readonly={soloLectura}
+        autocomplete="off"
+        oninput={() => auto.recalcular()}
+        onclick={() => auto.recalcular()}
+        onkeyup={(e) => auto.alSoltarTecla(e)}
+        onkeydown={(e) => auto.alTeclear(e)}
+        onblur={() => auto.cerrar()}
+        onscroll={() => auto.cerrar()}
         placeholder={soloLectura ? "Es una macro general del host: puedes asociarla a tus fichas, pero no ver ni cambiar su código" : EJEMPLO}
         title={ayuda("Empieza con ONCLICK (botón en la caja «Parámetros»), ONTURN (sola cuando le llega el turno) o los dos. Lo que escribes se conserva aunque no pulses Guardar")}
       ></textarea>
+      <ListaSugerencias {auto} ancla={campoCodigo} />
       <div class="estado">
         {#if errorCodigo}
           <span class="mal">{errorCodigo}</span>

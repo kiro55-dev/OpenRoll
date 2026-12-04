@@ -1,6 +1,6 @@
 // Autocompletado de la caja de tiradas (src/lib/sugerenciasTirada.ts).
 import { describe, expect, it } from "vitest";
-import { aplicarSugerencia, sugerencias, terminoEnCursor } from "$lib/sugerenciasTirada";
+import { aplicarSugerencia, sugerencias, terminoDeMacro, terminoEnCursor } from "$lib/sugerenciasTirada";
 
 const param = (id: number, clave: string, tipo: "Numero" | "Texto" = "Numero", tiene_maximo = false): any => ({
   id, clave, tiene_maximo, valor_por_defecto: tipo === "Numero" ? { Numero: 5 } : { Texto: "x" }, representar_mapa: null, visibilidad: "Variable"
@@ -108,5 +108,42 @@ describe("aplicarSugerencia", () => {
     expect(aplicarSugerencia(texto, t, "@Velocidad")).toEqual({ texto: "1d20 + @Velocidad + 3", cursor: 17 });
     const v = terminoEnCursor("2d6 + fu", 8)!;
     expect(aplicarSugerencia("2d6 + fu", v, "f")).toEqual({ texto: "2d6 + f", cursor: 7 });
+  });
+});
+
+describe("en una macro", () => {
+  const macro = (texto: string) => {
+    const t = terminoDeMacro(texto, texto.length);
+    return t ? { t, lista: sugerencias(t, parametros, variables, true).map((s) => s.etiqueta) } : null;
+  };
+
+  it("@ abre parámetros (también de texto, @nombre y @tipo) y los escribe sin espacios", () => {
+    expect(macro("CHANGE @")!.lista).toEqual(["@Vida", "@Vida.max", "@Armadura", "@Velocidad", "@Rangoarma", "@Raza", "@nombre", "@tipo"]);
+    expect(macro("DO CHANGE @rango")!.lista).toEqual(["@Rangoarma"]);
+    expect(macro("ENTITIES@ar")!.lista).toEqual(["@Armadura", "@Rangoarma"]);
+    expect(macro("x\nCHANGE @vida.m")!.lista).toEqual(["@Vida.max"]);
+  });
+
+  it(". abre las variables (todas si no hay nada escrito) por abreviatura o nombre, en una palabra", () => {
+    expect(macro("EXECUTE 1d20 + .")!.lista).toEqual(["f", "des", "arc", "Acrobacia"]);
+    expect(macro("EXECUTE 1d20 + .d")!.lista).toEqual(["des"]);
+    expect(macro("SPREAD EXECUTE ENTITIES.f")!.lista).toEqual([]); // ya completo
+    expect(macro("SPREAD EXECUTE ENTITIES.ac")!.lista).toEqual(["Acrobacia"]);
+    expect(macro("(.")!.lista.length).toBe(4);
+  });
+
+  it("no sugiere tras un número, en un comentario, ni dentro de un texto", () => {
+    expect(macro("EXECUTE 1.5")).toBeNull();
+    expect(macro("# CHANGE @ve")).toBeNull();
+    expect(macro('IF @raza = "elfo @ve')).toBeNull();
+    expect(macro("EXECUTE 1d20")).toBeNull();
+  });
+
+  it("la sugerencia sustituye solo lo escrito tras la @ o el .", () => {
+    const texto = "A\nCHANGE @ve -1";
+    const t = terminoDeMacro(texto, 12)!;
+    expect(aplicarSugerencia(texto, t, "@Velocidad").texto).toBe("A\nCHANGE @Velocidad -1");
+    const v = terminoDeMacro("x + .de", 7)!;
+    expect(aplicarSugerencia("x + .de", v, "des").texto).toBe("x + .des");
   });
 });

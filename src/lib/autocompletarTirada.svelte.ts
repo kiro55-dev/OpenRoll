@@ -2,20 +2,27 @@
 // barra de dados, la tirada de «Empezar batalla»). La lógica de qué sugerir está en `sugerenciasTirada.ts` (pura y probada); esto solo
 // la une a un `<input>`. La lista se pinta con `ListaSugerencias.svelte`.
 import { partida } from "$lib/partida.svelte";
-import { aplicarSugerencia, sugerencias, terminoEnCursor, type Sugerencia, type TerminoEnCursor } from "$lib/sugerenciasTirada";
+import { puntoDelCursor, type PuntoCursor } from "$lib/cursorTexto";
+import { aplicarSugerencia, sugerencias, terminoDeMacro, terminoEnCursor, type Sugerencia, type TerminoEnCursor } from "$lib/sugerenciasTirada";
+
+type Campo = HTMLInputElement | HTMLTextAreaElement;
 
 export class AutocompletadoTirada {
   termino = $state<TerminoEnCursor | null>(null);
   lista = $state<Sugerencia[]>([]);
   /** La opción elegida con ↑ ↓ (−1: ninguna, y Enter hace lo de siempre en ese campo). */
   indice = $state(-1);
+  /** Dónde está el cursor en la ventana, solo en una macro (un texto grande: la lista sale junto al cursor y no al pie del cuadro). */
+  punto = $state<PuntoCursor | null>(null);
 
-  readonly #input: () => HTMLInputElement | null;
+  readonly #input: () => Campo | null;
+  readonly #enMacro: boolean;
   readonly #leer: () => string;
   readonly #escribir: (texto: string) => void;
 
-  /** `input`: el campo; `leer`/`escribir`: el texto que guarda (un estado, o `tiradas.comando`). */
-  constructor(input: () => HTMLInputElement | null, leer: () => string, escribir: (texto: string) => void) {
+  /** `input`: el campo; `leer`/`escribir`: el texto que guarda (un estado, o `tiradas.comando`). `enMacro`: el campo es el código de una macro (`@param`, `.variable`). */
+  constructor(input: () => Campo | null, leer: () => string, escribir: (texto: string) => void, enMacro = false) {
+    this.#enMacro = enMacro;
     this.#input = input;
     this.#leer = leer;
     this.#escribir = escribir;
@@ -29,6 +36,7 @@ export class AutocompletadoTirada {
     this.termino = null;
     this.lista = [];
     this.indice = -1;
+    this.punto = null;
   }
 
   /** Mira lo que hay bajo el cursor y abre, actualiza o cierra la lista. */
@@ -36,12 +44,14 @@ export class AutocompletadoTirada {
     const input = this.#input();
     if (!input) return;
     const texto = input.value;
-    const t = terminoEnCursor(texto, input.selectionStart ?? texto.length);
-    const nueva = t ? sugerencias(t, partida.definiciones, partida.definicionesVariables) : [];
+    const cursor = input.selectionStart ?? texto.length;
+    const t = this.#enMacro ? terminoDeMacro(texto, cursor) : terminoEnCursor(texto, cursor);
+    const nueva = t ? sugerencias(t, partida.definiciones, partida.definicionesVariables, this.#enMacro) : [];
     // Si es la misma lista se conserva la elección; si cambia, vuelve a no haber ninguna
     const igual = nueva.length === this.lista.length && nueva.every((s, i) => s.insertar === this.lista[i].insertar);
     this.termino = nueva.length ? t : null;
     this.lista = nueva;
+    this.punto = nueva.length && this.#enMacro && input instanceof HTMLTextAreaElement ? puntoDelCursor(input, cursor) : null;
     if (!igual) this.indice = -1;
   }
 

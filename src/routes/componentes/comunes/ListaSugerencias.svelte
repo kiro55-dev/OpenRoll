@@ -19,7 +19,9 @@
   const sitio = $derived.by(() => {
     void auto.lista; // se recoloca cuando cambia la lista
     if (!ancla) return null;
-    const r = ancla.getBoundingClientRect();
+    // En un texto grande (una macro) pegada al cursor; en un campo, al campo
+    const p = auto.punto;
+    const r = p ? { left: p.izquierda, right: p.izquierda, top: p.arriba, bottom: p.abajo, width: 0 } : ancla.getBoundingClientRect();
     const ancho = Math.max(r.width, minAncho);
     const izquierda = Math.max(4, Math.min(r.left, window.innerWidth - ancho - 4));
     const abajoCabe = window.innerHeight - r.bottom >= Math.min(ALTO_MAX, auto.lista.length * 26 + 4);
