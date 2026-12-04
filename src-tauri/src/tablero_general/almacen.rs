@@ -109,6 +109,20 @@ impl Almacen {
     // Deltas
     // ------------------------------------------------------------------
 
+    /// Guarda en `deltas.descartados.jsonl` las líneas del log que no se han podido leer (un cambio de una versión más nueva,
+    /// una línea cortada...) antes de que la compactación vacíe el log. Así nada se pierde en silencio.
+    pub fn apartar_deltas_ilegibles(&self, lineas: &[String]) {
+        let abrir = OpenOptions::new().create(true).append(true).open(self.dir().join("deltas.descartados.jsonl"));
+        match abrir {
+            Ok(mut f) => {
+                for l in lineas {
+                    let _ = writeln!(f, "{l}");
+                }
+            }
+            Err(e) => eprintln!("[partida] no se pudieron apartar {} líneas ilegibles: {e}", lineas.len()),
+        }
+    }
+
     pub fn leer_deltas(&self) -> io::Result<Vec<String>> {
         match fs::read(self.dir().join(DELTAS)) {
             Ok(bytes) => Ok(String::from_utf8_lossy(&bytes)

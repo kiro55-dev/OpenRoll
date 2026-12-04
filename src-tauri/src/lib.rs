@@ -83,7 +83,15 @@ pub fn run() {
             #[cfg(not(debug_assertions))]
             let _ = recien_creada;
 
-            let (mut estado_inicial, informe) = estado::cargar(&almacen)?;
+            let (mut estado_inicial, informe) = match estado::cargar(&almacen) {
+                Ok(r) => r,
+                Err(e) => {
+                    // Sin esto la app se cerraría sin decir por qué (p. ej. una partida de una versión más nueva)
+                    use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+                    app.dialog().message(e.clone()).title("OpenRoll no puede abrir la partida").kind(MessageDialogKind::Error).blocking_show();
+                    return Err(e.into());
+                }
+            };
             eprintln!("[partida] datos en {} · {:?}", dir.display(), informe);
             migrar_fondos_antiguos(&mut estado_inicial, &almacen);
             corregir_tamanos_mapas(&mut estado_inicial, &almacen);

@@ -149,8 +149,24 @@ struct LineaDeltaRef<'a> {
 // ========================================================
 // 2. ESTADO GENERAL
 // ========================================================
+/// Versión del FORMATO de la partida en disco (snapshot y log). SUBIRLA cuando un cambio ya no lo entienden las versiones
+/// anteriores del programa (un delta o una variante de enum nuevos, un campo que no se puede perder...). Una versión que
+/// encuentra una partida de formato MAYOR no la abre ni la compacta: si lo hiciera, descartaría lo que no entiende y lo
+/// borraría al guardar. Las partidas de antes de este campo cuentan como 0.
+pub const VERSION_FORMATO: u32 = 1;
+
+/// Solo la versión de formato, para leerla aunque el resto del snapshot no se pueda interpretar.
+#[derive(Deserialize)]
+struct CabeceraFormato {
+    #[serde(default)]
+    version_formato: u32,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct EstadoPartida {
+    /// Versión del formato con que se guardó (ver `VERSION_FORMATO`). `cargar` la deja en la del programa.
+    #[serde(default)]
+    pub version_formato: u32,
     /// Número del último delta ya incluido en este estado.
     #[serde(default)]
     pub ultimo_seq: u64,
@@ -271,6 +287,7 @@ impl EstadoPartida {
 impl Default for EstadoPartida {
     fn default() -> Self {
         Self {
+            version_formato: VERSION_FORMATO,
             ultimo_seq: 0,
             definiciones_parametros: parametros_por_defecto(),
             definiciones_variables: Vec::new(),
@@ -779,7 +796,18 @@ pub fn cargar(almacen: &Almacen) -> Result<(EstadoPartida, InformeCarga), String
             informe.partida_nueva = true;
             EstadoPartida::para_partida_nueva()
         }
-        Some(json) => match serde_json::from_str::<EstadoPartida>(&json) {
+        Some(json) => match {
+            // Antes que nada: una partida guardada por una versión MÁS NUEVA no se abre (ni se aparta, ni se compacta)
+            if let Ok(c) = serde_json::from_str::<CabeceraFormato>(&json) {
+                if c.version_formato > VERSION_FORMATO {
+                    return Err(format!(
+                        "Esta partida se guardó con una versión más nueva de OpenRoll (formato {}; esta versión llega al {}). Actualiza la app para abrirla: no se ha modificado nada.",
+                        c.version_formato, VERSION_FORMATO
+                    ));
+                }
+            }
+            serde_json::from_str::<EstadoPartida>(&json)
+        } {
             Ok(mut e) => {
                 // Una partida de antes de los conjuntos recibe uno con lo que ya tenía (antes de reproducir el log)
                 crate::tablero_general::conjuntos::asegurar(&mut e);
@@ -798,6 +826,7 @@ pub fn cargar(almacen: &Almacen) -> Result<(EstadoPartida, InformeCarga), String
         .leer_deltas()
         .map_err(|e| format!("no se pudo leer deltas.jsonl: {e}"))?;
 
+    let mut ilegibles: Vec<String> = Vec::new();
     for linea in lineas.iter().map(|l| l.trim()).filter(|l| !l.is_empty()) {
         if let Ok(l) = serde_json::from_str::<LineaDelta>(linea) {
             if l.seq <= estado.ultimo_seq {
@@ -815,9 +844,16 @@ pub fn cargar(almacen: &Almacen) -> Result<(EstadoPartida, InformeCarga), String
         } else {
             // Típicamente la última línea, cortada por un cierre brusco.
             informe.lineas_invalidas += 1;
+            ilegibles.push(linea.to_string());
             eprintln!("[partida] línea de deltas ignorada: {linea:.80}");
         }
     }
+
+    // Lo que no se ha podido leer no se tira: se aparta para que no se pierda al vaciar el log en la compactación
+    if !ilegibles.is_empty() {
+        almacen.apartar_deltas_ilegibles(&ilegibles);
+    }
+    estado.version_formato = VERSION_FORMATO;
 
     // Fichas de versiones anteriores (o anteriores a un cambio de definiciones): un parámetro
     // por definición, y la visibilidad fija aplicada. No es un delta: el resultado no cambia de
@@ -1476,5 +1512,43 @@ pub(crate) mod tests {
 
         let (e2, informe) = cargar(&Almacen::abrir(&dir).unwrap()).unwrap();
         assert_eq!((e2.zonas.len(), e2.ultimo_seq, informe.deltas_aplicados), (3, 3, 1));
+    }
+
+    #[test]
+    fn una_partida_de_formato_mas_nuevo_no_se_abre_ni_se_toca() {
+        let dir = dir_temporal("formato_nuevo");
+        let a = Almacen::abrir(&dir).unwrap();
+        // Con una variante que esta versión no conoce: sin la guarda se apartaría como corrupta y se empezaría vacío
+        let snapshot = format!(r#"{{"version_formato":{},"ultimo_seq":4,"cosa_nueva":{{"Variante":1}}}}"#, VERSION_FORMATO + 1);
+        a.escribir_partida(&snapshot).unwrap();
+        let log = r#"{"seq":5,"delta":{"DeltaDeTheFuture":1}}"#;
+        a.anadir_delta(log).unwrap();
+
+        let err = cargar(&a).unwrap_err();
+        assert!(err.contains("más nueva"), "{err}");
+        assert_eq!(a.leer_partida().unwrap().unwrap(), snapshot, "el snapshot no se toca");
+        assert_eq!(a.leer_deltas().unwrap(), vec![log.to_string()], "el log no se toca");
+        let hay_corrupta = fs::read_dir(&dir).unwrap().any(|f| f.unwrap().file_name().to_string_lossy().starts_with("partida.corrupta"));
+        assert!(!hay_corrupta);
+    }
+
+    #[test]
+    fn las_lineas_ilegibles_se_apartan_y_no_se_pierden_al_compactar() {
+        let dir = dir_temporal("lineas_apartadas");
+        let a = Almacen::abrir(&dir).unwrap();
+        let mut e = EstadoPartida::default();
+        e.registrar(&a, DeltaPartida::ZonaCreada(zona(1))).unwrap();
+        let rara = r#"{"seq":2,"delta":{"VarianteQueNoExiste":{"x":1}}}"#;
+        a.anadir_delta(rara).unwrap();
+
+        let (cargado, informe) = cargar(&a).unwrap();
+        assert_eq!((cargado.zonas.len(), informe.lineas_invalidas), (1, 1));
+        assert!(informe.conviene_compactar());
+        compactar(&a, &cargado).unwrap();
+        assert!(a.leer_deltas().unwrap().is_empty());
+        let apartadas = fs::read_to_string(dir.join("deltas.descartados.jsonl")).unwrap();
+        assert_eq!(apartadas.trim(), rara);
+        // La partida compactada lleva la versión de formato del programa
+        assert_eq!(cargar(&a).unwrap().0.version_formato, VERSION_FORMATO);
     }
 }
