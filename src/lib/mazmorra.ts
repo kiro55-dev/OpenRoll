@@ -1,0 +1,342 @@
+// src/lib/mazmorra.ts
+// La MAZMORRA de un mapa (modo creador): tipos copiados de src-tauri/src/tablero_general/mazmorra.rs y la geometría pura que
+// usa la pantalla (qué borde está bajo el ratón, el perímetro de un rectángulo, el estilo común de una selección...). Rust
+// valida y resuelve cada edición (los muros automáticos del contorno del suelo los pone Rust): aquí solo se construye la
+// petición y se dibuja.
+import type { Casilla } from "$lib/partida.svelte";
+import type { RejillaTablero } from "$lib/tablero";
+
+/** Las casillas `x0..=x1` de la fila `y` con el valor `v`: `[y, x0, x1, v]`. */
+export type Tramo = [number, number, number, number];
+export type Capa = Tramo[];
+
+/** El borde de ARRIBA de (x, y) o, si `vertical`, el de su IZQUIERDA. */
+export interface Borde {
+  x: number;
+  y: number;
+  vertical: boolean;
+}
+
+export interface Muro {
+  borde: Borde;
+  /** RGBA. Los muros son siempre opacos (Rust guarda A = 255): la opacidad es solo del suelo. */
+  color: [number, number, number, number];
+  grosor: number;
+  automatico?: boolean;
+  /** `true`/`false` (abierta/cerrada) si es una puerta. */
+  puerta?: boolean | null;
+}
+
+export interface Luz {
+  x: number;
+  y: number;
+  /** Metros. */
+  radio: number;
+}
+
+export interface Mazmorra {
+  metros_casilla: number;
+  /** Valor = color RGBA empaquetado (`empaquetar`). */
+  suelo?: Capa;
+  oscuro?: Capa;
+  inicial?: Capa;
+  explorado?: Capa;
+  muros?: Muro[];
+  luces?: Luz[];
+  /** Lo que no es mazmorra se ve negro, como si no existiera (dentro, el suelo con transparencia deja ver el fondo). */
+  ocultar_fuera?: boolean;
+}
+
+export interface EstiloMuro {
+  color: [number, number, number, number];
+  grosor: number;
+}
+
+export interface CambioEstilo {
+  color?: [number, number, number] | null;
+  opacidad?: number | null;
+  grosor?: number | null;
+  radio?: number | null;
+}
+
+/** Lo que se pide a `editar_mazmorra` (enum de Rust). */
+export type EdicionMazmorra =
+  | { Suelo: { casillas: Capa; color: [number, number, number, number] | null; muro: EstiloMuro } }
+  | { Muros: { bordes: Borde[]; estilo: EstiloMuro | null } }
+  | { Puertas: { bordes: Borde[]; estilo: EstiloMuro; puerta: boolean } }
+  | { Oscuridad: { casillas: Capa; oscuro: boolean } }
+  | { Inicial: { casillas: Capa; visible: boolean } }
+  | { Luces: { casillas: Casilla[]; radio: number | null } }
+  | { Estilo: { casillas: Capa; bordes: Borde[]; luces: Casilla[]; cambio: CambioEstilo } }
+  | { Borrar: { casillas: Capa; bordes: Borde[]; luces: Casilla[]; muro: EstiloMuro } }
+  | { MetrosCasilla: number }
+  | { OcultarFuera: boolean };
+
+export const METROS_CASILLA_DEFECTO = 1.5;
+export const MIN_METROS_CASILLA = 0.1;
+export const MAX_METROS_CASILLA = 100;
+export const MAX_GROSOR_MURO = 20;
+export const MAX_RADIO_LUZ = 1000;
+/** Lo que tiene que estar el puntero de un borde (en casillas) para que cuente al arrastrar o al seleccionar. */
+export const TOLERANCIA_BORDE = 0.25;
+/** Al trazar muros, a cada extremo del borde se ignora esta fracción de su largo: solo cuenta pasar por su centro. */
+export const MARGEN_CENTRO_BORDE = 0.25;
+/** Casillas como mucho de un mapa con mazmorra (igual que `MAX_CASILLAS_MAPA` de Rust). */
+export const MAX_CASILLAS_MAPA = 250_000;
+
+// ---------------------------------------------------------------------------
+// Claves y capas
+// ---------------------------------------------------------------------------
+
+export const claveCasilla = (x: number, y: number) => `${x},${y}`;
+export const claveBorde = (b: Borde) => `${b.x},${b.y},${b.vertical ? "v" : "h"}`;
+
+/** Una capa como mapa «x,y» → valor. */
+export function densa(capa: Capa | undefined): Map<string, number> {
+  const d = new Map<string, number>();
+  for (const [y, x0, x1, v] of capa ?? []) for (let x = x0; x <= x1; x++) d.set(claveCasilla(x, y), v);
+  return d;
+}
+
+/** Casillas `[x, y]` → tramos por fila (valor 1), ordenados como los de Rust. */
+export function capaDeCasillas(casillas: Iterable<readonly [number, number]>): Capa {
+  const unicas = new Map<string, readonly [number, number]>();
+  for (const c of casillas) unicas.set(claveCasilla(c[0], c[1]), c);
+  const orden = [...unicas.values()].sort((a, b) => a[1] - b[1] || a[0] - b[0]);
+  const capa: Capa = [];
+  for (const [x, y] of orden) {
+    const ultimo = capa[capa.length - 1];
+    if (ultimo && ultimo[0] === y && ultimo[2] + 1 === x) ultimo[2] = x;
+    else capa.push([y, x, x, 1]);
+  }
+  return capa;
+}
+
+/** Mapa «x,y» → valor de vuelta a tramos (juntando las casillas seguidas con el mismo valor). */
+export function capaDeDensa(d: ReadonlyMap<string, number>): Capa {
+  const orden = [...d.entries()].map(([k, v]) => [...k.split(",").map(Number), v] as [number, number, number]);
+  orden.sort((a, b) => a[1] - b[1] || a[0] - b[0]);
+  const capa: Capa = [];
+  for (const [x, y, v] of orden) {
+    const ultimo = capa[capa.length - 1];
+    if (ultimo && ultimo[0] === y && ultimo[2] + 1 === x && ultimo[3] === v) ultimo[2] = x;
+    else capa.push([y, x, x, v]);
+  }
+  return capa;
+}
+
+export function contar(capa: Capa | undefined): number {
+  return (capa ?? []).reduce((n, [, x0, x1]) => n + Math.max(0, x1 - x0 + 1), 0);
+}
+
+/** RGBA → el `u32` de un tramo del suelo (igual que `empaquetar` de Rust). */
+export function empaquetar([r, g, b, a]: readonly number[]): number {
+  return ((r & 255) * 0x1000000 + ((g & 255) << 16) + ((b & 255) << 8) + (a & 255)) >>> 0;
+}
+
+export function desempaquetar(v: number): [number, number, number, number] {
+  return [(v >>> 24) & 255, (v >>> 16) & 255, (v >>> 8) & 255, v & 255];
+}
+
+export const hexDe = (rgb: readonly number[]) => "#" + rgb.slice(0, 3).map((v) => v.toString(16).padStart(2, "0")).join("");
+
+export function rgbDeHex(hex: string): [number, number, number] {
+  const n = parseInt(hex.replace("#", "").padEnd(6, "0").slice(0, 6), 16) || 0;
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+/** Color «#rrggbb» + opacidad 0..1 → RGBA 0..255. */
+export function rgba(hex: string, opacidad: number): [number, number, number, number] {
+  return [...rgbDeHex(hex), Math.round(Math.min(1, Math.max(0, opacidad)) * 255)];
+}
+
+// ---------------------------------------------------------------------------
+// Bordes
+// ---------------------------------------------------------------------------
+
+export function bordeValido(r: Pick<RejillaTablero, "columnas" | "filas">, b: Borde): boolean {
+  if (b.x < 0 || b.y < 0) return false;
+  return b.vertical ? b.x <= r.columnas && b.y < r.filas : b.x < r.columnas && b.y <= r.filas;
+}
+
+/**
+ * El borde más cercano a un punto del mapa (px del mapa) y a qué distancia está, en casillas (0 = encima de la línea,
+ * 0,5 = en el centro de la casilla). `null` si el punto cae fuera del mapa.
+ */
+export function bordeMasCercano(
+  r: RejillaTablero,
+  px: number,
+  py: number,
+  soloCentro = false
+): { borde: Borde; distancia: number } | null {
+  if (!(px >= 0 && py >= 0 && px <= r.ancho && py <= r.alto)) return null;
+  const fx = px / r.anchoCasilla;
+  const fy = py / r.altoCasilla;
+  const lineaX = Math.round(fx);
+  const lineaY = Math.round(fy);
+  const dx = Math.abs(fx - lineaX);
+  const dy = Math.abs(fy - lineaY);
+  const columna = Math.min(r.columnas - 1, Math.max(0, Math.floor(fx)));
+  const fila = Math.min(r.filas - 1, Math.max(0, Math.floor(fy)));
+  const vertical = dx <= dy;
+  // Al trazar, solo vale la parte central del borde (a lo largo de él): cerca de las esquinas el pulso temblón
+  // tocaría también los bordes perpendiculares
+  if (soloCentro) {
+    const a = vertical ? fy - Math.floor(fy) : fx - Math.floor(fx);
+    if (a < MARGEN_CENTRO_BORDE || a > 1 - MARGEN_CENTRO_BORDE) return null;
+  }
+  const borde: Borde = vertical ? { x: lineaX, y: fila, vertical: true } : { x: columna, y: lineaY, vertical: false };
+  return bordeValido(r, borde) ? { borde, distancia: Math.min(dx, dy) } : null;
+}
+
+/** Las casillas de una línea recta desde `a` hasta `b`, en el eje en el que más se ha movido (horizontal si empatan). */
+export function lineaRectaCasillas(a: Casilla, b: Casilla): Casilla[] {
+  const horizontal = Math.abs(b.x - a.x) >= Math.abs(b.y - a.y);
+  const casillas: Casilla[] = [];
+  if (horizontal) for (let x = Math.min(a.x, b.x); x <= Math.max(a.x, b.x); x++) casillas.push({ x, y: a.y });
+  else for (let y = Math.min(a.y, b.y); y <= Math.max(a.y, b.y); y++) casillas.push({ x: a.x, y });
+  return casillas;
+}
+
+/**
+ * Los bordes de un muro recto desde el punto `a` hasta el `b` (px del mapa): sobre la línea de la rejilla más cercana a `a`,
+ * en el eje en el que más se ha movido el puntero. Solo los que caben en el mapa.
+ */
+export function lineaRectaBordes(r: RejillaTablero, a: { x: number; y: number }, b: { x: number; y: number }): Borde[] {
+  const [ax, ay] = [a.x / r.anchoCasilla, a.y / r.altoCasilla];
+  const [bx, by] = [b.x / r.anchoCasilla, b.y / r.altoCasilla];
+  const horizontal = Math.abs(bx - ax) >= Math.abs(by - ay);
+  const bordes: Borde[] = [];
+  if (horizontal) {
+    const y = Math.round(ay);
+    for (let x = Math.floor(Math.min(ax, bx)); x <= Math.floor(Math.max(ax, bx)); x++) bordes.push({ x, y, vertical: false });
+  } else {
+    const x = Math.round(ax);
+    for (let y = Math.floor(Math.min(ay, by)); y <= Math.floor(Math.max(ay, by)); y++) bordes.push({ x, y, vertical: true });
+  }
+  return bordes.filter((e) => bordeValido(r, e));
+}
+
+/** Los bordes del contorno de un rectángulo de casillas (esquinas en cualquier orden). */
+export function perimetro(a: Casilla, b: Casilla): Borde[] {
+  const [x0, x1, y0, y1] = [Math.min(a.x, b.x), Math.max(a.x, b.x), Math.min(a.y, b.y), Math.max(a.y, b.y)];
+  const bordes: Borde[] = [];
+  for (let x = x0; x <= x1; x++) bordes.push({ x, y: y0, vertical: false }, { x, y: y1 + 1, vertical: false });
+  for (let y = y0; y <= y1; y++) bordes.push({ x: x0, y, vertical: true }, { x: x1 + 1, y, vertical: true });
+  return bordes;
+}
+
+/** Todos los bordes de un rectángulo de casillas, los de dentro y los del contorno. */
+export function bordesDentro(a: Casilla, b: Casilla): Borde[] {
+  const [x0, x1, y0, y1] = [Math.min(a.x, b.x), Math.max(a.x, b.x), Math.min(a.y, b.y), Math.max(a.y, b.y)];
+  const bordes: Borde[] = [];
+  for (let y = y0; y <= y1 + 1; y++) for (let x = x0; x <= x1; x++) bordes.push({ x, y, vertical: false });
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1 + 1; x++) bordes.push({ x, y, vertical: true });
+  return bordes;
+}
+
+/** Las casillas `[x, y]` de un rectángulo (esquinas en cualquier orden). */
+export function casillasDe(a: Casilla, b: Casilla): [number, number][] {
+  const casillas: [number, number][] = [];
+  for (let y = Math.min(a.y, b.y); y <= Math.max(a.y, b.y); y++)
+    for (let x = Math.min(a.x, b.x); x <= Math.max(a.x, b.x); x++) casillas.push([x, y]);
+  return casillas;
+}
+
+/** Los dos extremos de un borde, en coordenadas de casilla (líneas de la rejilla). */
+export function extremosBorde(b: Borde): [number, number, number, number] {
+  return b.vertical ? [b.x, b.y, b.x, b.y + 1] : [b.x, b.y, b.x + 1, b.y];
+}
+
+// ---------------------------------------------------------------------------
+// Selección y estilo común (como el formato de un texto en Word)
+// ---------------------------------------------------------------------------
+
+export interface SeleccionMazmorra {
+  /** Claves «x,y» de casillas de suelo. */
+  casillas: ReadonlySet<string>;
+  /** Claves de borde (`claveBorde`) de muros y puertas. */
+  bordes: ReadonlySet<string>;
+  /** Claves «x,y» de luces. */
+  luces: ReadonlySet<string>;
+}
+
+export const seleccionVacia = (): SeleccionMazmorra => ({ casillas: new Set(), bordes: new Set(), luces: new Set() });
+
+export const haySeleccion = (s: SeleccionMazmorra) => s.casillas.size + s.bordes.size + s.luces.size > 0;
+
+/** Lo que tienen en común los elementos seleccionados: cada campo es `null` si hay varios valores distintos o ninguno. */
+export interface EstiloComun {
+  color: string | null;
+  opacidad: number | null;
+  grosor: number | null;
+  radio: number | null;
+}
+
+const unico = <T>(valores: T[]): T | null => (valores.length > 0 && valores.every((v) => v === valores[0]) ? valores[0] : null);
+
+/** El color comparte suelo y muros (solo RGB); la opacidad es solo del suelo (los muros son opacos). */
+export function estiloComun(m: Mazmorra | null | undefined, s: SeleccionMazmorra): EstiloComun {
+  const suelo = densa(m?.suelo);
+  const delSuelo: number[][] = [];
+  for (const k of s.casillas) {
+    const v = suelo.get(k);
+    if (v !== undefined) delSuelo.push(desempaquetar(v));
+  }
+  const muros = (m?.muros ?? []).filter((w) => s.bordes.has(claveBorde(w.borde)));
+  const luces = (m?.luces ?? []).filter((l) => s.luces.has(claveCasilla(l.x, l.y)));
+  const opacidad = unico(delSuelo.map((c) => c[3]));
+  return {
+    color: unico([...delSuelo, ...muros.map((w) => w.color)].map(hexDe)),
+    opacidad: opacidad === null ? null : opacidad / 255,
+    grosor: unico(muros.map((w) => w.grosor)),
+    radio: unico(luces.map((l) => l.radio))
+  };
+}
+
+/**
+ * La mazmorra con un cambio de estilo aplicado a lo seleccionado, solo para verlo en pantalla mientras se arrastra un control
+ * (lo mismo que hace `Estilo` en Rust: color y opacidad al suelo; color y grosor a los muros, que siguen opacos; radio a las luces).
+ */
+export function conEstilo(m: Mazmorra, s: SeleccionMazmorra, cambio: CambioEstilo): Mazmorra {
+  const nueva: Mazmorra = { ...m };
+  if (cambio.color != null || cambio.opacidad != null) {
+    const suelo = densa(m.suelo);
+    let cambia = false;
+    for (const k of s.casillas) {
+      const v = suelo.get(k);
+      if (v === undefined) continue;
+      const [r, g, b, a] = desempaquetar(v);
+      const [nr, ng, nb] = cambio.color ?? [r, g, b];
+      suelo.set(k, empaquetar([nr, ng, nb, cambio.opacidad ?? a]));
+      cambia = true;
+    }
+    if (cambia) nueva.suelo = capaDeDensa(suelo);
+  }
+  if (cambio.color != null || cambio.grosor != null) {
+    nueva.muros = (m.muros ?? []).map((w) =>
+      s.bordes.has(claveBorde(w.borde))
+        ? { ...w, color: [...(cambio.color ?? w.color.slice(0, 3)), 255] as Muro["color"], grosor: cambio.grosor ?? w.grosor }
+        : w
+    );
+  }
+  if (cambio.radio != null) {
+    const radio = cambio.radio;
+    nueva.luces = (m.luces ?? []).map((l) => (s.luces.has(claveCasilla(l.x, l.y)) ? { ...l, radio } : l));
+  }
+  return nueva;
+}
+
+/** Lo que hay de verdad de la selección en la mazmorra, para mandarlo a Rust. */
+export function partesSeleccion(m: Mazmorra | null | undefined, s: SeleccionMazmorra): { casillas: Capa; bordes: Borde[]; luces: Casilla[] } {
+  const suelo = densa(m?.suelo);
+  const casillas = [...s.casillas].filter((k) => suelo.has(k)).map((k) => k.split(",").map(Number) as [number, number]);
+  return {
+    casillas: capaDeCasillas(casillas),
+    bordes: (m?.muros ?? []).filter((w) => s.bordes.has(claveBorde(w.borde))).map((w) => w.borde),
+    luces: (m?.luces ?? []).filter((l) => s.luces.has(claveCasilla(l.x, l.y))).map((l) => ({ x: l.x, y: l.y }))
+  };
+}
+
+/** ¿Cabe una mazmorra en esta rejilla? (igual que el tope de Rust). */
+export const rejillaAdmiteMazmorra = (r: Pick<RejillaTablero, "columnas" | "filas">) => r.columnas * r.filas <= MAX_CASILLAS_MAPA;

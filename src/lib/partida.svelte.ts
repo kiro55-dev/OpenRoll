@@ -19,6 +19,7 @@ import { esJugador } from "$lib/modo";
 import { tiradas } from "$lib/tiradas.svelte";
 import { grupoParaEnter, ordenarPorGrupos, tieneElTurno } from "$lib/batalla";
 import type { PlantillaLeida } from "$lib/plantillaFicha";
+import type { Borde, EdicionMazmorra, Mazmorra } from "$lib/mazmorra";
 
 export interface Zona {
   id: number;
@@ -41,6 +42,8 @@ export interface Mapa {
   compartido: boolean;
   /** La batalla en curso en este mapa (el parámetro «en batalla»), o nada. La cambian solo `Batalla`, `Terminar` y pasar el turno. */
   batalla?: Batalla | null;
+  /** La mazmorra del modo creador (ver `$lib/mazmorra`). Solo el host la recibe; la cambian solo `editarMazmorra` y `alternarPuerta`. */
+  mazmorra?: Mazmorra | null;
 }
 
 /** Una batalla en un mapa: uno o varios grupos, cada uno con su turno y su contador de vueltas (ver `$lib/batalla`). */
@@ -425,6 +428,9 @@ export const LIMITE_VALOR_ACTUAL = 16000;
 const claveValor = (idInstancia: number, idDefinicion: number) => `${idInstancia}:${idDefinicion}`;
 
 const porOrden = (a: { orden?: number }, b: { orden?: number }) => (a.orden ?? 0) - (b.orden ?? 0);
+
+/** El mapa para `modificar_mapa` sin su mazmorra: Rust conserva la guardada, así no viaja entera en cada cambio de rejilla. */
+const sinMazmorra = (m: Mapa): Mapa => ({ ...m, mazmorra: null });
 
 export function hexARgba(hex: string, opacidad: number): number[] {
   const limpio = hex.replace("#", "");
@@ -1656,7 +1662,7 @@ class Partida {
     for (let i = 0; i < ids.length; i++) {
       const mapa = this.mapas.find((m) => m.id === ids[i]);
       if (mapa && mapa.orden !== i) {
-        await invoke("modificar_mapa", { mapa: { ...mapa, orden: i } });
+        await invoke("modificar_mapa", { mapa: sinMazmorra({ ...mapa, orden: i }) });
       }
     }
     await this.recargarMapas();
@@ -1681,8 +1687,57 @@ class Partida {
     await this.guardarRejilla();
     const fresco = this.mapas.find((m) => m.id === id);
     if (!fresco) return;
-    await invoke("modificar_mapa", { mapa: { ...fresco, ...cambios } });
+    await invoke("modificar_mapa", { mapa: sinMazmorra({ ...fresco, ...cambios }) });
     await this.recargarMapas();
+  }
+
+  /** Pone en la lista (y como abierto, si lo es) el mapa tal como lo devuelve Rust, sin tocar la rejilla en edición. */
+  #ponerMapa(mapa: Mapa) {
+    const i = this.mapas.findIndex((m) => m.id === mapa.id);
+    if (i !== -1) this.mapas[i] = mapa;
+    if (this.mapaActual?.id === mapa.id) this.mapaActual = mapa;
+  }
+
+  // ------------------------------------------------------------------
+  // Mazmorra del mapa abierto (modo creador, solo el host)
+  // ------------------------------------------------------------------
+
+  /** Manda una edición de la mazmorra del mapa abierto. `false` si Rust la rechaza (el motivo sale como aviso). */
+  async editarMazmorra(edicion: EdicionMazmorra): Promise<boolean> {
+    const id = this.mapaActual?.id;
+    if (id == null || esJugador) return false;
+    try {
+      this.#ponerMapa(await invoke<Mapa>("editar_mazmorra", { idMapa: id, edicion }));
+      return true;
+    } catch (e) {
+      this.avisar(String(e));
+      return false;
+    }
+  }
+
+  /** Ctrl+Z en el modo creador: deshace la última edición de la mazmorra. `false` si no había nada que deshacer. */
+  async deshacerMazmorra(): Promise<boolean> {
+    if (esJugador) return false;
+    try {
+      const mapa = await invoke<Mapa | null>("deshacer_mazmorra");
+      if (!mapa) return false;
+      this.#ponerMapa(mapa);
+      return true;
+    } catch (e) {
+      this.avisar(String(e));
+      return false;
+    }
+  }
+
+  /** Abre o cierra la puerta de ese borde del mapa abierto (toda la puerta). */
+  async alternarPuerta(borde: Borde): Promise<void> {
+    const id = this.mapaActual?.id;
+    if (id == null || esJugador) return;
+    try {
+      this.#ponerMapa(await invoke<Mapa>("alternar_puerta", { idMapa: id, borde }));
+    } catch (e) {
+      this.avisar(String(e));
+    }
   }
 
   // ------------------------------------------------------------------
@@ -1715,7 +1770,7 @@ class Partida {
     };
 
     try {
-      await invoke("modificar_mapa", { mapa: mapaModificado });
+      await invoke("modificar_mapa", { mapa: sinMazmorra(mapaModificado) });
     } catch (err) {
       console.error("Error al persistir cambios de rejilla en Rust:", err);
       return;

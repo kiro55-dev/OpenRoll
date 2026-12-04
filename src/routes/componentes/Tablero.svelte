@@ -20,6 +20,8 @@
   } from '$lib/fichasTablero';
   import { dibujarPing, dibujarRecorrido, pingVivo } from '$lib/marcasTablero';
   import { apuntarArea } from '$lib/apuntarArea.svelte';
+  import { modoCreador, puertaEn } from '$lib/modoCreador.svelte';
+  import { dibujarMazmorra } from '$lib/dibujoMazmorra';
   import { dibujarZona } from '$lib/fichasTablero';
   import { extremosArea } from '$lib/tablero';
   import { ajustesVista } from '$lib/ajustesVista.svelte';
@@ -45,6 +47,8 @@
   let contenedor;
   /** @type {HTMLCanvasElement} */
   let canvasFondo;
+  /** @type {HTMLCanvasElement} */
+  let canvasMazmorra;
   /** @type {HTMLCanvasElement} */
   let canvasRejilla;
   /** @type {HTMLCanvasElement} */
@@ -257,6 +261,14 @@
       }
       return;
     }
+    // Modo creador (solo el host): los botones izquierdo y derecho son de la herramienta; el central sigue moviendo la vista
+    if (modoCreador.activo && !esJugador && (e.button === 0 || e.button === 2)) {
+      e.preventDefault();
+      if (modoCreador.presionar(puntoDelMapa(e), casillas, e.button, e.ctrlKey || e.metaKey, e.shiftKey)) {
+        contenedor.setPointerCapture(e.pointerId);
+        return;
+      }
+    }
     const p = puntoDelMapa(e);
     const casillaPulsada = casillaEn(casillas, p.x, p.y);
     // Por el rectángulo de la ficha y no por la casilla: una que quedó fuera del mapa (tras agrandar la
@@ -324,6 +336,10 @@
       apuntarArea.puntero = casillaEn(casillas, q.x, q.y);
       return;
     }
+    if (modoCreador.pintando) {
+      modoCreador.mover(puntoDelMapa(e), casillas);
+      return;
+    }
     if (recuadro) {
       recuadro = { ...recuadro, hasta: puntoDelMapa(e) };
       return;
@@ -366,6 +382,11 @@
 
   /** @param {PointerEvent} e */
   function alSoltar(e) {
+    if (modoCreador.pintando && (e.button === 0 || e.button === 2)) {
+      void modoCreador.soltar(puntoDelMapa(e), casillas);
+      if (contenedor?.hasPointerCapture?.(e.pointerId)) contenedor.releasePointerCapture(e.pointerId);
+      return;
+    }
     if (recuadro && e.button === 0) {
       const r = recuadro;
       recuadro = null;
@@ -389,7 +410,12 @@
       }
       derechoSobreFicha = null;
     }
-    if (pulsacionIzquierda && e.button === 0) partida.seleccionarInstancia(null);
+    if (pulsacionIzquierda && e.button === 0) {
+      // Un clic en una puerta (el host, en el modo normal) la abre o la cierra; en otro sitio quita el foco
+      const puerta = esJugador ? null : puertaEn(mapa?.mazmorra, casillas, puntoDelMapa(e));
+      if (puerta) void partida.alternarPuerta(puerta);
+      else partida.seleccionarInstancia(null);
+    }
     pulsacionIzquierda = null;
     if (pulsacionCentral && e.button === 1) {
       const p = puntoDelMapa(e);
@@ -407,6 +433,7 @@
   // Un pointercancel (p. ej. la ventana pierde el foco) no debe dejar un ping ni una medida a medias
   /** @param {PointerEvent} e */
   function alCancelar(e) {
+    modoCreador.cancelar();
     recuadro = null;
     midiendo = false;
     derechoSobreFicha = null;
@@ -689,6 +716,42 @@
     programar();
   });
 
+  // Capa de la mazmorra: el suelo y los muros y, en el modo creador, sus ayudas (oscuridad, zona inicial, luces), lo seleccionado y
+  // lo que se está pintando. Va entre el fondo y la rejilla.
+  let mazmorraPendiente = true;
+  // En el modo creador, mientras se arrastra un control de estilo, se dibuja su vista previa
+  const mazmorraVista = $derived(modoCreador.activo && !esJugador ? (modoCreador.vistaPrevia ?? mapa?.mazmorra) : mapa?.mazmorra);
+  $effect(() => {
+    void [mazmorraVista, modoCreador.activo, modoCreador.version, modoCreador.seleccion, cam, ancho, alto, dpr, casillas];
+    void Object.values(modoCreador.ver);
+    mazmorraPendiente = true;
+    programar();
+  });
+
+  function pintarMazmorra() {
+    const ctx = prepararCanvas(canvasMazmorra, ancho, alto, dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); // en px de pantalla
+    const creador = modoCreador.activo && !esJugador;
+    dibujarMazmorra(ctx, cam, casillas, mazmorraVista, {
+      creador,
+      ver: modoCreador.ver,
+      seleccion: creador ? modoCreador.seleccion : null,
+      trazo: creador ? modoCreador.vistaTrazo() : null
+    });
+  }
+
+  // Lo seleccionado o a medio pintar en el modo creador es del mapa abierto: al cambiar de mapa se suelta. Depende solo del
+  // NÚMERO del mapa (un $derived de un número solo avisa si cambia): cada edición de la mazmorra trae un objeto `mapa` nuevo y
+  // no debe soltar la selección.
+  const idMapaAbierto = $derived(idMapa());
+  $effect(() => {
+    void idMapaAbierto;
+    untrack(() => {
+      modoCreador.cancelar();
+      modoCreador.vaciarSeleccion();
+    });
+  });
+
   // Capa de fichas: depende de las instancias del mapa, la selección, la cámara y el arrastre en curso.
   let fichasPendientes = true;
   $effect(() => {
@@ -864,12 +927,17 @@
 
   function pintar() {
     rafId = 0;
-    if (!canvasFondo || !canvasRejilla || !canvasFichas || !canvasMarcas) return;
+    if (!canvasFondo || !canvasMazmorra || !canvasRejilla || !canvasFichas || !canvasMarcas) return;
 
     const f = pendiente.fondo;
     if (f && f.ancho && f.alto) {
       pendiente.fondo = null;
       pintarFondo(f);
+    }
+
+    if (mazmorraPendiente && ancho && alto) {
+      mazmorraPendiente = false;
+      pintarMazmorra();
     }
 
     const r = pendiente.rejilla;
@@ -1026,6 +1094,18 @@
     e.preventDefault();
     e.stopPropagation();
     apuntarArea.cancelar();
+    return;
+  }
+  // Modo creador: Supr borra lo seleccionado de la mazmorra y Esc lo suelta (antes que nada: Supr no borra fichas)
+  if (modoCreador.activo && !esJugador && (e.key === 'Delete' || e.key === 'Escape')) {
+    const t = /** @type {HTMLElement | null} */ (e.target);
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+    if (e.key === 'Escape' && modoCreador.pintando) modoCreador.cancelar();
+    else if (modoCreador.seleccion.casillas.size + modoCreador.seleccion.bordes.size + modoCreador.seleccion.luces.size === 0) return;
+    else if (e.key === 'Delete') void modoCreador.borrarSeleccion();
+    else modoCreador.vaciarSeleccion();
+    e.preventDefault();
+    e.stopPropagation();
   }
 }} />
 
@@ -1033,6 +1113,7 @@
   class="tablero"
   class:arrastrando={panActivo}
   class:apuntando={!!apuntarArea.actual}
+  class:creando={modoCreador.activo && !esJugador}
   bind:this={contenedor}
   data-destino="tablero"
   data-conserva-foco
@@ -1048,6 +1129,7 @@
   ondblclick={() => ajustarVista()}
 >
   <canvas bind:this={canvasFondo}></canvas>
+  <canvas bind:this={canvasMazmorra}></canvas>
   <canvas bind:this={canvasRejilla}></canvas>
   <canvas bind:this={canvasFichas}></canvas>
   <canvas bind:this={canvasMarcas}></canvas>
@@ -1075,7 +1157,7 @@
     touch-action: none;
   }
   .sin-mapa.convirtiendo { color: #a1a1aa; font-size: 20px; background: rgba(18, 18, 18, 0.6); }
-  .tablero.apuntando { cursor: crosshair; }
+  .tablero.apuntando, .tablero.creando { cursor: crosshair; }
   .aviso-apuntar {
     position: absolute; top: 8px; left: 50%; transform: translateX(-50%); pointer-events: none;
     background: rgba(9, 9, 11, 0.85); border: 1px solid #3f3f46; border-radius: 6px; padding: 4px 10px; color: #e4e4e7; font-size: 12px;

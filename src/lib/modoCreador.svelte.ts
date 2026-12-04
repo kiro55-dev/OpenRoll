@@ -1,0 +1,498 @@
+// src/lib/modoCreador.svelte.ts
+//
+// El MODO CREADOR (el lápiz de la barra de la rejilla, solo el host): herramientas tipo Paint para dibujar la mazmorra del mapa
+// abierto (ver $lib/mazmorra y src-tauri/src/tablero_general/mazmorra.rs).
+//  * Suelo, Oscuridad, Zona inicial: el botón izquierdo pinta las casillas por las que pasa, el derecho las quita.
+//  * Muros, Puertas: lo mismo con el borde más cercano al puntero.
+//  * Luz: pone (izquierdo) o quita (derecho) una fuente de luz en la casilla.
+//  * Selección: clic en un muro, una luz o una casilla de suelo (Ctrl suma); arrastrar, un recuadro. Lo elegido cambia de estilo
+//    desde el panel de parámetros de la herramienta (como el formato de un texto en Word) y Supr lo borra. La selección se queda
+//    tras cada cambio, para hacer uno detrás de otro.
+// Con Ctrl, arrastrar hace un RECTÁNGULO: lo rellena o lo vacía (con muros: el contorno, o quita todos los de dentro).
+// Lo que se pinta se ve al momento (el trazo); al soltar se manda UNA edición a Rust, que la valida y la resuelve. Igual con los
+// controles de estilo: mientras se arrastra uno (`previsualizar`) el cambio se ve en `vistaPrevia`, solo en pantalla, y al soltarlo
+// (`cambiarX`) va a Rust.
+// Los muros no tienen transparencia: la opacidad es solo del suelo.
+import { partida, type Casilla } from "$lib/partida.svelte";
+import { casillaEn, casillaMasCercana, pasosEntre, type RejillaTablero } from "$lib/tablero";
+import {
+  bordeMasCercano,
+  bordeValido,
+  bordesDentro,
+  lineaRectaBordes,
+  lineaRectaCasillas,
+  capaDeCasillas,
+  casillasDe,
+  claveBorde,
+  claveCasilla,
+  conEstilo,
+  densa,
+  estiloComun,
+  haySeleccion,
+  partesSeleccion,
+  perimetro,
+  rgba,
+  rgbDeHex,
+  seleccionVacia,
+  TOLERANCIA_BORDE,
+  type Borde,
+  type CambioEstilo,
+  type EdicionMazmorra,
+  type EstiloMuro,
+  type Mazmorra,
+  type SeleccionMazmorra
+} from "$lib/mazmorra";
+
+export type Herramienta = "seleccion" | "suelo" | "muros" | "puertas" | "oscuridad" | "luz" | "inicial";
+
+export const HERRAMIENTAS: { id: Herramienta; icono: string; nombre: string; ayuda: string }[] = [
+  { id: "seleccion", icono: "⬚", nombre: "Selección", ayuda: "Clic: elige un muro, una luz o una casilla (Ctrl suma). Arrastrar: recuadro. Supr borra lo elegido" },
+  { id: "suelo", icono: "▦", nombre: "Suelo", ayuda: "Izquierdo: pinta casillas de la mazmorra (los muros del contorno salen solos). Derecho: las quita. Ctrl + arrastrar: rectángulo" },
+  { id: "muros", icono: "▌", nombre: "Muros", ayuda: "Izquierdo: pone el muro del borde más cercano. Derecho: lo quita. Ctrl + arrastrar: el contorno (izq.) o quita todos los de dentro (der.)" },
+  { id: "puertas", icono: "🚪", nombre: "Puertas", ayuda: "Izquierdo: hace una puerta (varias seguidas son una sola). Derecho: la deja como muro. En modo normal, un clic la abre o la cierra" },
+  { id: "oscuridad", icono: "◐", nombre: "Oscuridad", ayuda: "Izquierdo: casillas oscuras (solo se ven con visión nocturna o con luz). Derecho: claras. Ctrl + arrastrar: rectángulo" },
+  { id: "luz", icono: "☀", nombre: "Luz", ayuda: "Izquierdo: pone una fuente de luz con el radio elegido. Derecho: la quita" },
+  { id: "inicial", icono: "👁", nombre: "Zona inicial", ayuda: "Izquierdo: casillas que los jugadores ven desde el principio. Derecho: las quita. Ctrl + arrastrar: rectángulo" }
+];
+
+/** Herramientas que trabajan con casillas (pintar arrastrando). */
+const DE_CASILLAS: Herramienta[] = ["suelo", "oscuridad", "inicial"];
+/** Herramientas que trabajan con bordes. */
+const DE_BORDES: Herramienta[] = ["muros", "puertas"];
+/** Cada cuánto (en casillas) se mira el borde más cercano al arrastrar muros: no se salta ninguno aunque el ratón vaya deprisa. */
+const PASO_MUESTREO = 0.2;
+
+type Punto = { x: number; y: number };
+
+/** Lo que se está pintando ahora (hasta que se suelta y Rust responde). */
+interface Trazo {
+  herramienta: Herramienta;
+  boton: 0 | 2;
+  /** Ctrl al empezar: rectángulo (en Selección, siempre que se arrastra). */
+  rect: boolean;
+  /** Mayús al empezar: línea recta desde donde se pulsó hasta el puntero (solo casillas y bordes). */
+  recta: boolean;
+  desde: Casilla;
+  hasta: Casilla;
+  casillas: Map<string, [number, number]>;
+  bordes: Map<string, Borde>;
+  ultimoPunto: Punto;
+  ultimaCasilla: Casilla | null;
+  inicio: Punto;
+  /** Selección con Ctrl: se suma a la anterior. */
+  sumar: boolean;
+  /** Ya se soltó y se espera a Rust (se sigue viendo hasta que llega el mapa nuevo). */
+  enviando: boolean;
+}
+
+/** Lo que el tablero dibuja del trazo. */
+export interface VistaTrazo {
+  borrar: boolean;
+  casillas: [number, number][];
+  bordes: Borde[];
+  rect: { desde: Casilla; hasta: Casilla } | null;
+}
+
+/** Lo que enseñan los controles de estilo: `null` = varios valores distintos; `false` en `ver` = ese control no se enseña. */
+export interface Controles {
+  color: string | null;
+  opacidad: number | null;
+  grosor: number | null;
+  radio: number | null;
+  ver: { color: boolean; opacidad: boolean; grosor: boolean; radio: boolean };
+}
+
+/** Las capas que se pueden esconder en el modo creador (fuera de él se dibuja todo). */
+export type CapaVisible = "suelo" | "muros" | "oscuridad" | "inicial" | "luces";
+
+export const CAPAS_VISIBLES: { id: CapaVisible; nombre: string }[] = [
+  { id: "oscuridad", nombre: "Oscuridad" },
+  { id: "inicial", nombre: "Zona inicial" },
+  { id: "luces", nombre: "Luces" },
+  { id: "muros", nombre: "Muros" },
+  { id: "suelo", nombre: "Suelo" }
+];
+
+class ModoCreador {
+  activo = $state(false);
+  herramienta = $state<Herramienta>("suelo");
+  estiloSuelo = $state({ color: "#6b5b45", opacidad: 1 });
+  estiloMuro = $state({ color: "#1c1917", grosor: 4 });
+  /** Radio (m) de las luces nuevas. */
+  radioLuz = $state(9);
+  /** Capas que se ven en el modo creador. */
+  ver = $state<Record<CapaVisible, boolean>>({ suelo: true, muros: true, oscuridad: true, inicial: true, luces: true });
+  seleccion = $state.raw<SeleccionMazmorra>(seleccionVacia());
+  /** La mazmorra con el cambio de estilo que se está arrastrando, solo en pantalla (`null` = ninguno). */
+  vistaPrevia = $state.raw<Mazmorra | null>(null);
+  /** Sube cada vez que cambia el trazo (el tablero se repinta). */
+  version = $state(0);
+  #trazo: Trazo | null = null;
+
+  /** La mazmorra del mapa abierto tal como está en Rust. */
+  get guardada(): Mazmorra | null {
+    return partida.mapaActual?.mazmorra ?? null;
+  }
+
+  /** La que se ve: la guardada o, mientras se arrastra un control de estilo, la vista previa. */
+  get mazmorra(): Mazmorra | null {
+    return this.vistaPrevia ?? this.guardada;
+  }
+
+  get pintando(): boolean {
+    return !!this.#trazo && !this.#trazo.enviando;
+  }
+
+  alternar() {
+    if (this.activo) this.apagar();
+    else this.activo = true;
+  }
+
+  apagar() {
+    this.activo = false;
+    this.cancelar();
+    this.vaciarSeleccion();
+  }
+
+  elegir(h: Herramienta) {
+    this.herramienta = h;
+    this.cancelar();
+    if (h !== "seleccion") this.vaciarSeleccion();
+  }
+
+  vaciarSeleccion() {
+    if (haySeleccion(this.seleccion)) this.seleccion = seleccionVacia();
+    this.vistaPrevia = null;
+  }
+
+  cancelar() {
+    if (this.#trazo && !this.#trazo.enviando) {
+      this.#trazo = null;
+      this.version++;
+    }
+  }
+
+  /** El estilo de los muros nuevos: siempre opacos. */
+  get estiloDeMuro(): EstiloMuro {
+    return { color: rgba(this.estiloMuro.color, 1), grosor: this.estiloMuro.grosor };
+  }
+
+  // ------------------------------------------------------------------
+  // Ratón (lo llama el tablero con puntos en px del mapa)
+  // ------------------------------------------------------------------
+
+  /** Botón pulsado sobre el tablero. `true` si lo usa el modo creador (el tablero captura el puntero). */
+  presionar(p: Punto, r: RejillaTablero, boton: number, ctrl: boolean, mayus = false): boolean {
+    if (!this.activo || (boton !== 0 && boton !== 2) || this.#trazo) return false;
+    const h = this.herramienta;
+    if (h === "seleccion" && boton === 2) return false;
+    const desde = casillaMasCercana(r, p.x, p.y);
+    const rect = h === "seleccion" || (ctrl && h !== "luz");
+    const t: Trazo = {
+      herramienta: h,
+      boton,
+      rect,
+      recta: mayus && !rect && h !== "luz",
+      desde,
+      hasta: desde,
+      casillas: new Map(),
+      bordes: new Map(),
+      ultimoPunto: p,
+      ultimaCasilla: null,
+      inicio: p,
+      sumar: ctrl,
+      enviando: false
+    };
+    if (!t.rect) {
+      if (DE_CASILLAS.includes(h) || h === "luz") {
+        const c = casillaEn(r, p.x, p.y);
+        if (c) t.casillas.set(claveCasilla(c.x, c.y), [c.x, c.y]);
+        t.ultimaCasilla = c;
+      } else if (DE_BORDES.includes(h)) {
+        // El primer clic vale aunque no se esté justo encima de la línea
+        const b = bordeMasCercano(r, p.x, p.y);
+        if (b) t.bordes.set(claveBorde(b.borde), b.borde);
+      }
+    }
+    this.#trazo = t;
+    this.version++;
+    return true;
+  }
+
+  mover(p: Punto, r: RejillaTablero) {
+    const t = this.#trazo;
+    if (!t || t.enviando) return;
+    if (t.rect) {
+      const hasta = casillaMasCercana(r, p.x, p.y);
+      if (hasta.x !== t.hasta.x || hasta.y !== t.hasta.y) {
+        t.hasta = hasta;
+        this.version++;
+      }
+      t.ultimoPunto = p;
+      return;
+    }
+    if (t.recta) {
+      // Se recalcula entera con cada movimiento: la línea sigue al puntero, no deja rastro
+      const hasta = casillaMasCercana(r, p.x, p.y);
+      t.casillas.clear();
+      t.bordes.clear();
+      if (DE_BORDES.includes(t.herramienta)) for (const b of lineaRectaBordes(r, t.inicio, p)) t.bordes.set(claveBorde(b), b);
+      else for (const k of lineaRectaCasillas(t.desde, hasta)) t.casillas.set(claveCasilla(k.x, k.y), [k.x, k.y]);
+      t.ultimoPunto = p;
+      this.version++;
+      return;
+    }
+    let cambia = false;
+    if (DE_CASILLAS.includes(t.herramienta)) {
+      const c = casillaEn(r, p.x, p.y);
+      if (c) {
+        const camino = t.ultimaCasilla ? pasosEntre(t.ultimaCasilla, c) : [c];
+        for (const k of camino) {
+          if (k.x < 0 || k.y < 0 || k.x >= r.columnas || k.y >= r.filas) continue;
+          const clave = claveCasilla(k.x, k.y);
+          if (!t.casillas.has(clave)) {
+            t.casillas.set(clave, [k.x, k.y]);
+            cambia = true;
+          }
+        }
+        t.ultimaCasilla = c;
+      }
+    } else if (DE_BORDES.includes(t.herramienta)) {
+      const a = t.ultimoPunto;
+      const tramo = Math.hypot((p.x - a.x) / r.anchoCasilla, (p.y - a.y) / r.altoCasilla);
+      const n = Math.max(1, Math.ceil(tramo / PASO_MUESTREO));
+      for (let i = 1; i <= n; i++) {
+        const q = { x: a.x + ((p.x - a.x) * i) / n, y: a.y + ((p.y - a.y) * i) / n };
+        const b = bordeMasCercano(r, q.x, q.y, true);
+        if (b && b.distancia <= TOLERANCIA_BORDE && !t.bordes.has(claveBorde(b.borde))) {
+          t.bordes.set(claveBorde(b.borde), b.borde);
+          cambia = true;
+        }
+      }
+    }
+    t.ultimoPunto = p;
+    if (cambia) this.version++;
+  }
+
+  /** Se suelta el botón: se manda la edición (o se cambia la selección). */
+  async soltar(p: Punto, r: RejillaTablero) {
+    const t = this.#trazo;
+    if (!t || t.enviando) return;
+    this.mover(p, r);
+    if (t.herramienta === "seleccion") {
+      this.#trazo = null;
+      this.version++;
+      this.#seleccionar(t, p, r);
+      return;
+    }
+    const edicion = this.#edicionDe(t, r);
+    if (!edicion) {
+      this.#trazo = null;
+      this.version++;
+      return;
+    }
+    t.enviando = true;
+    try {
+      await partida.editarMazmorra(edicion);
+    } finally {
+      if (this.#trazo === t) this.#trazo = null;
+      this.version++;
+    }
+  }
+
+  #edicionDe(t: Trazo, r: RejillaTablero): EdicionMazmorra | null {
+    const poner = t.boton === 0;
+    const casillas = t.rect ? casillasDe(t.desde, t.hasta) : [...t.casillas.values()];
+    const capa = capaDeCasillas(casillas);
+    switch (t.herramienta) {
+      case "suelo":
+        return capa.length ? { Suelo: { casillas: capa, color: poner ? rgba(this.estiloSuelo.color, this.estiloSuelo.opacidad) : null, muro: this.estiloDeMuro } } : null;
+      case "oscuridad":
+        return capa.length ? { Oscuridad: { casillas: capa, oscuro: poner } } : null;
+      case "inicial":
+        return capa.length ? { Inicial: { casillas: capa, visible: poner } } : null;
+      case "luz": {
+        const c = casillas[0];
+        return c ? { Luces: { casillas: [{ x: c[0], y: c[1] }], radio: poner ? this.radioLuz : null } } : null;
+      }
+      case "muros":
+      case "puertas": {
+        const bordes = (t.rect ? (poner ? perimetro(t.desde, t.hasta) : bordesDentro(t.desde, t.hasta)) : [...t.bordes.values()]).filter((b) =>
+          bordeValido(r, b)
+        );
+        if (!bordes.length) return null;
+        if (t.herramienta === "muros") return { Muros: { bordes, estilo: poner ? this.estiloDeMuro : null } };
+        return { Puertas: { bordes, estilo: this.estiloDeMuro, puerta: poner } };
+      }
+      default:
+        return null;
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // Selección
+  // ------------------------------------------------------------------
+
+  #seleccionar(t: Trazo, p: Punto, r: RejillaTablero) {
+    const m = this.guardada;
+    const clic = t.desde.x === t.hasta.x && t.desde.y === t.hasta.y && Math.hypot((p.x - t.inicio.x) / r.anchoCasilla, (p.y - t.inicio.y) / r.altoCasilla) < 0.3;
+    const nueva = {
+      casillas: new Set(t.sumar ? this.seleccion.casillas : []),
+      bordes: new Set(t.sumar ? this.seleccion.bordes : []),
+      luces: new Set(t.sumar ? this.seleccion.luces : [])
+    };
+    if (clic) {
+      const elegido = elementoEn(m, r, p);
+      if (elegido) {
+        const conjunto = nueva[elegido.tipo];
+        // Ctrl + clic en algo ya elegido lo quita
+        if (t.sumar && conjunto.has(elegido.clave)) conjunto.delete(elegido.clave);
+        else conjunto.add(elegido.clave);
+      }
+    } else {
+      const suelo = densa(m?.suelo);
+      for (const [x, y] of casillasDe(t.desde, t.hasta)) if (suelo.has(claveCasilla(x, y))) nueva.casillas.add(claveCasilla(x, y));
+      const dentro = new Set(bordesDentro(t.desde, t.hasta).map(claveBorde));
+      for (const w of m?.muros ?? []) if (dentro.has(claveBorde(w.borde))) nueva.bordes.add(claveBorde(w.borde));
+      const [x0, x1, y0, y1] = [Math.min(t.desde.x, t.hasta.x), Math.max(t.desde.x, t.hasta.x), Math.min(t.desde.y, t.hasta.y), Math.max(t.desde.y, t.hasta.y)];
+      for (const l of m?.luces ?? []) if (l.x >= x0 && l.x <= x1 && l.y >= y0 && l.y <= y1) nueva.luces.add(claveCasilla(l.x, l.y));
+    }
+    this.seleccion = nueva;
+  }
+
+  /** Ctrl+Z: deshace la última edición de la mazmorra. La selección se suelta (podría apuntar a lo que ya no está). */
+  async deshacer() {
+    if (this.#trazo) return;
+    this.vaciarSeleccion();
+    await partida.deshacerMazmorra();
+  }
+
+  async borrarSeleccion() {
+    const partes = partesSeleccion(this.guardada, this.seleccion);
+    this.vaciarSeleccion();
+    if (!partes.casillas.length && !partes.bordes.length && !partes.luces.length) return;
+    await partida.editarMazmorra({ Borrar: { ...partes, muro: this.estiloDeMuro } });
+  }
+
+  // ------------------------------------------------------------------
+  // Estilo (el panel de parámetros de la herramienta)
+  // ------------------------------------------------------------------
+
+  get conSeleccion(): boolean {
+    return this.herramienta === "seleccion" && haySeleccion(this.seleccion);
+  }
+
+  get controles(): Controles {
+    const h = this.herramienta;
+    if (h === "seleccion") {
+      const s = this.seleccion;
+      const comun = estiloComun(this.mazmorra, s);
+      return { ...comun, ver: { color: s.casillas.size + s.bordes.size > 0, opacidad: s.casillas.size > 0, grosor: s.bordes.size > 0, radio: s.luces.size > 0 } };
+    }
+    if (h === "suelo") return { ...this.estiloSuelo, grosor: null, radio: null, ver: { color: true, opacidad: true, grosor: false, radio: false } };
+    if (h === "muros" || h === "puertas") return { ...this.estiloMuro, opacidad: null, radio: null, ver: { color: true, opacidad: false, grosor: true, radio: false } };
+    if (h === "luz") return { color: null, opacidad: null, grosor: null, radio: this.radioLuz, ver: { color: false, opacidad: false, grosor: false, radio: true } };
+    return { color: null, opacidad: null, grosor: null, radio: null, ver: { color: false, opacidad: false, grosor: false, radio: false } };
+  }
+
+  /** Lo que pide un control con su valor ya comprobado, o `null` si el valor no vale. */
+  #cambioDe(campo: keyof CambioEstilo, valor: string | number): CambioEstilo | null {
+    if (campo === "color") return typeof valor === "string" ? { color: rgbDeHex(valor) } : null;
+    const n = Number(valor);
+    if (campo === "opacidad") return Number.isFinite(n) ? { opacidad: Math.round(Math.min(1, Math.max(0, n)) * 255) } : null;
+    const entero = Math.round(n);
+    if (campo === "grosor") return entero >= 1 && entero <= 20 ? { grosor: entero } : null;
+    return entero >= 1 && entero <= 1000 ? { radio: entero } : null;
+  }
+
+  /** Sin selección, el control cambia el estilo de la herramienta (de lo que se pinte a partir de ahora). */
+  #ponerEnHerramienta(cambio: CambioEstilo, hex?: string) {
+    if (hex !== undefined) {
+      if (this.herramienta === "suelo") this.estiloSuelo.color = hex;
+      else if (this.herramienta === "muros" || this.herramienta === "puertas") this.estiloMuro.color = hex;
+    }
+    if (cambio.opacidad != null) this.estiloSuelo.opacidad = cambio.opacidad / 255;
+    if (cambio.grosor != null) this.estiloMuro.grosor = cambio.grosor;
+    if (cambio.radio != null) this.radioLuz = cambio.radio;
+  }
+
+  /**
+   * Mientras se arrastra un control (`input`): con una selección se ve el cambio al momento sin mandar nada; sin ella, cambia el
+   * estilo de la herramienta.
+   */
+  previsualizar(campo: keyof CambioEstilo, valor: string | number) {
+    const cambio = this.#cambioDe(campo, valor);
+    if (!cambio) return;
+    if (!this.conSeleccion) return this.#ponerEnHerramienta(cambio, campo === "color" ? String(valor) : undefined);
+    const m = this.guardada;
+    if (m) this.vistaPrevia = conEstilo(m, this.seleccion, cambio);
+  }
+
+  /** Al soltar un control (`change`): con una selección, el cambio va a Rust (y la selección se queda, para el siguiente). */
+  async cambiar(campo: keyof CambioEstilo, valor: string | number) {
+    const cambio = this.#cambioDe(campo, valor);
+    if (!cambio) return;
+    if (!this.conSeleccion) return this.#ponerEnHerramienta(cambio, campo === "color" ? String(valor) : undefined);
+    const partes = partesSeleccion(this.guardada, this.seleccion);
+    const vista = this.vistaPrevia;
+    if (partes.casillas.length || partes.bordes.length || partes.luces.length) await partida.editarMazmorra({ Estilo: { ...partes, cambio } });
+    // Lo que llega de Rust sustituye a la vista previa (si mientras tanto no se ha empezado a arrastrar otra cosa)
+    if (this.vistaPrevia === vista) this.vistaPrevia = null;
+  }
+
+  cambiarColor = (hex: string) => this.cambiar("color", hex);
+  cambiarOpacidad = (opacidad: number) => this.cambiar("opacidad", opacidad);
+  cambiarGrosor = (grosor: number) => this.cambiar("grosor", grosor);
+  cambiarRadio = (radio: number) => this.cambiar("radio", radio);
+
+  async cambiarMetros(metros: number) {
+    if (!(metros >= 0.1 && metros <= 100)) return;
+    await partida.editarMazmorra({ MetrosCasilla: Math.round(metros * 100) / 100 });
+  }
+
+  /** Que lo que no es mazmorra se vea negro (o vuelva a verse). */
+  async cambiarOcultarFuera(ocultar: boolean) {
+    await partida.editarMazmorra({ OcultarFuera: ocultar });
+  }
+
+  // ------------------------------------------------------------------
+  // Lo que dibuja el tablero
+  // ------------------------------------------------------------------
+
+  vistaTrazo(): VistaTrazo | null {
+    const t = this.#trazo;
+    if (!t || t.herramienta === "seleccion" && !t.rect) return null;
+    const borrar = t.boton === 2;
+    if (t.rect) {
+      const rect = { desde: t.desde, hasta: t.hasta };
+      if (t.herramienta === "seleccion") return { borrar: false, casillas: [], bordes: [], rect };
+      if (DE_BORDES.includes(t.herramienta)) return { borrar, casillas: [], bordes: borrar ? bordesDentro(t.desde, t.hasta) : perimetro(t.desde, t.hasta), rect };
+      return { borrar, casillas: casillasDe(t.desde, t.hasta), bordes: [], rect };
+    }
+    return { borrar, casillas: [...t.casillas.values()], bordes: [...t.bordes.values()], rect: null };
+  }
+}
+
+/** Lo que hay bajo un punto para la herramienta Selección: un muro cerca de su borde, si no una luz, si no una casilla de suelo. */
+export function elementoEn(m: Mazmorra | null | undefined, r: RejillaTablero, p: Punto): { tipo: "casillas" | "bordes" | "luces"; clave: string } | null {
+  const b = bordeMasCercano(r, p.x, p.y);
+  if (b && b.distancia <= TOLERANCIA_BORDE && (m?.muros ?? []).some((w) => claveBorde(w.borde) === claveBorde(b.borde))) {
+    return { tipo: "bordes", clave: claveBorde(b.borde) };
+  }
+  const c = casillaEn(r, p.x, p.y);
+  if (!c) return null;
+  const clave = claveCasilla(c.x, c.y);
+  if ((m?.luces ?? []).some((l) => l.x === c.x && l.y === c.y)) return { tipo: "luces", clave };
+  if (densa(m?.suelo).has(clave)) return { tipo: "casillas", clave };
+  return null;
+}
+
+/** La puerta cuyo borde está bajo un punto (cerca de su línea), para abrirla o cerrarla con un clic en el modo normal. */
+export function puertaEn(m: Mazmorra | null | undefined, r: RejillaTablero, p: Punto): Borde | null {
+  const b = bordeMasCercano(r, p.x, p.y);
+  if (!b || b.distancia > TOLERANCIA_BORDE) return null;
+  const k = claveBorde(b.borde);
+  return (m?.muros ?? []).some((w) => w.puerta != null && claveBorde(w.borde) === k) ? b.borde : null;
+}
+
+export const modoCreador = new ModoCreador();

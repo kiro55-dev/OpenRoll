@@ -1,0 +1,235 @@
+// src/lib/dibujoMazmorra.ts
+// Dibuja la mazmorra de un mapa en el canvas del tablero (en px de pantalla) y en la miniatura de la lista de mapas. Solo pinta: lo que
+// es cada cosa está en $lib/mazmorra.
+//  * Siempre: el suelo con su color, los muros (opacos) con su grosor y las puertas (cerrada maciza, abierta discontinua) y, si el
+//    mapa lo pide (`ocultar_fuera`), negro todo lo que no es mazmorra: el canvas va encima del fondo, así que dentro de la
+//    mazmorra el suelo con transparencia deja ver la imagen.
+//  * En el modo creador: la oscuridad, la zona inicial, las luces con su radio, lo seleccionado y lo que se está pintando; cada
+//    capa se puede esconder («Capas visibles»).
+import type { Camara, RejillaTablero } from "$lib/tablero";
+import { claveBorde, claveCasilla, desempaquetar, extremosBorde, type Borde, type Mazmorra, type SeleccionMazmorra } from "$lib/mazmorra";
+import type { CapaVisible, VistaTrazo } from "$lib/modoCreador.svelte";
+
+export interface OpcionesDibujoMazmorra {
+  creador: boolean;
+  /** Capas que se ven en el modo creador (fuera de él, todas). */
+  ver: Record<CapaVisible, boolean>;
+  seleccion: SeleccionMazmorra | null;
+  trazo: VistaTrazo | null;
+}
+
+/** Lo negro de fuera de la mazmorra: del todo en el modo normal; en el modo creador deja ver algo de la imagen para trazar. */
+const NEGRO_FUERA = "rgb(0, 0, 0)";
+const NEGRO_FUERA_CREADOR = "rgba(0, 0, 0, 0.75)";
+
+const css = ([r, g, b, a]: readonly number[], alfa = a / 255) => `rgba(${r}, ${g}, ${b}, ${alfa})`;
+/** Los muros no tienen transparencia (aunque una partida vieja guarde otra A). */
+const cssMuro = (c: readonly number[]) => css(c, 1);
+
+/** Pinta de negro el mapa entero menos las casillas de suelo (`ocultar_fuera`). */
+function negroFuera(ctx: CanvasRenderingContext2D, cam: Camara, r: RejillaTablero, m: Mazmorra, estilo: string) {
+  const { px, py } = lineas(cam, r);
+  ctx.fillStyle = estilo;
+  ctx.fillRect(px(0), py(0), px(r.columnas) - px(0), py(r.filas) - py(0));
+  for (const [y, x0, x1] of m.suelo ?? []) {
+    if (y >= r.filas || x0 >= r.columnas) continue;
+    const fin = Math.min(x1, r.columnas - 1);
+    ctx.clearRect(px(x0), py(y), px(fin + 1) - px(x0), py(y + 1) - py(y));
+  }
+}
+
+/** Coordenadas de pantalla de las líneas de la rejilla (redondeadas: las filas de suelo se tocan sin huecos ni solapes). */
+function lineas(cam: Camara, r: RejillaTablero) {
+  return {
+    px: (columna: number) => Math.round(cam.x + columna * r.anchoCasilla * cam.zoom),
+    py: (fila: number) => Math.round(cam.y + fila * r.altoCasilla * cam.zoom)
+  };
+}
+
+/** Rellena tramos de casillas. */
+function rellenarTramos(ctx: CanvasRenderingContext2D, cam: Camara, r: RejillaTablero, tramos: Iterable<readonly number[]>, estilo: (v: number) => string) {
+  const { px, py } = lineas(cam, r);
+  for (const [y, x0, x1, v] of tramos) {
+    if (y >= r.filas || x0 >= r.columnas) continue;
+    const fin = Math.min(x1, r.columnas - 1);
+    ctx.fillStyle = estilo(v);
+    ctx.fillRect(px(x0), py(y), px(fin + 1) - px(x0), py(y + 1) - py(y));
+  }
+}
+
+function trazarBorde(ctx: CanvasRenderingContext2D, cam: Camara, r: RejillaTablero, b: Borde) {
+  const [x0, y0, x1, y1] = extremosBorde(b);
+  ctx.moveTo(cam.x + x0 * r.anchoCasilla * cam.zoom, cam.y + y0 * r.altoCasilla * cam.zoom);
+  ctx.lineTo(cam.x + x1 * r.anchoCasilla * cam.zoom, cam.y + y1 * r.altoCasilla * cam.zoom);
+}
+
+/** Dentro de la rejilla actual (lo que queda fuera tras cambiarla no se dibuja). */
+const dentro = (r: RejillaTablero, b: Borde) => (b.vertical ? b.x <= r.columnas && b.y < r.filas : b.x < r.columnas && b.y <= r.filas);
+
+/** Grosor en pantalla de un muro (su grosor es en px de la imagen del mapa). */
+const anchoDe = (grosor: number, cam: Camara) => Math.max(1.5, grosor * cam.zoom);
+
+export function dibujarMazmorra(ctx: CanvasRenderingContext2D, cam: Camara, r: RejillaTablero, m: Mazmorra | null | undefined, o: OpcionesDibujoMazmorra) {
+  ctx.save();
+  if (m) {
+    // 0. Lo que no es mazmorra, negro
+    if (m.ocultar_fuera) negroFuera(ctx, cam, r, m, o.creador ? NEGRO_FUERA_CREADOR : NEGRO_FUERA);
+    // 1. Suelo
+    if (!o.creador || o.ver.suelo) rellenarTramos(ctx, cam, r, m.suelo ?? [], (v) => css(desempaquetar(v)));
+    // 2. Ayudas del modo creador: oscuridad y zona inicial
+    if (o.creador && o.ver.oscuridad) rellenarTramos(ctx, cam, r, m.oscuro ?? [], () => "rgba(8, 8, 35, 0.55)");
+    if (o.creador && o.ver.inicial) {
+      rellenarTramos(ctx, cam, r, m.inicial ?? [], () => "rgba(56, 189, 248, 0.22)");
+    }
+    // 3. Muros y puertas
+    ctx.lineCap = "square";
+    for (const w of o.creador && !o.ver.muros ? [] : (m.muros ?? [])) {
+      if (!dentro(r, w.borde)) continue;
+      const ancho = anchoDe(w.grosor, cam);
+      ctx.beginPath();
+      trazarBorde(ctx, cam, r, w.borde);
+      ctx.strokeStyle = cssMuro(w.color);
+      ctx.lineWidth = ancho;
+      if (w.puerta === true) {
+        // Abierta: discontinua y más fina
+        ctx.setLineDash([Math.max(3, ancho * 1.5), Math.max(3, ancho * 1.5)]);
+        ctx.lineWidth = Math.max(1.5, ancho * 0.6);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      } else {
+        ctx.stroke();
+        if (w.puerta === false) {
+          // Cerrada: una línea clara por dentro la distingue de un muro
+          ctx.beginPath();
+          trazarBorde(ctx, cam, r, w.borde);
+          ctx.strokeStyle = "rgba(251, 191, 36, 0.9)";
+          ctx.lineWidth = Math.max(1, ancho * 0.35);
+          ctx.stroke();
+        }
+      }
+    }
+    // 4. Luces (modo creador): el radio que alcanza y un sol en su casilla
+    if (o.creador && o.ver.luces) {
+      const metros = m.metros_casilla > 0 ? m.metros_casilla : 1.5;
+      for (const l of m.luces ?? []) {
+        if (l.x >= r.columnas || l.y >= r.filas) continue;
+        const cx = cam.x + (l.x + 0.5) * r.anchoCasilla * cam.zoom;
+        const cy = cam.y + (l.y + 0.5) * r.altoCasilla * cam.zoom;
+        const radio = (l.radio / metros) * r.anchoCasilla * cam.zoom;
+        ctx.beginPath();
+        ctx.arc(cx, cy, radio, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(250, 204, 21, 0.07)";
+        ctx.fill();
+        ctx.setLineDash([6, 5]);
+        ctx.strokeStyle = "rgba(250, 204, 21, 0.75)";
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.arc(cx, cy, Math.max(3, Math.min(r.anchoCasilla, r.altoCasilla) * cam.zoom * 0.22), 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(250, 204, 21, 0.95)";
+        ctx.fill();
+      }
+    }
+  }
+  // 5. Lo seleccionado
+  const s = o.seleccion;
+  if (o.creador && s && m) {
+    const { px, py } = lineas(cam, r);
+    ctx.fillStyle = "rgba(56, 189, 248, 0.3)";
+    ctx.strokeStyle = "rgba(125, 211, 252, 0.95)";
+    ctx.lineWidth = 1;
+    for (const k of s.casillas) {
+      const [x, y] = k.split(",").map(Number);
+      ctx.fillRect(px(x), py(y), px(x + 1) - px(x), py(y + 1) - py(y));
+    }
+    for (const w of m.muros ?? []) {
+      if (!s.bordes.has(claveBorde(w.borde))) continue;
+      ctx.beginPath();
+      trazarBorde(ctx, cam, r, w.borde);
+      ctx.lineWidth = anchoDe(w.grosor, cam) + 5;
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.55)";
+      ctx.stroke();
+    }
+    for (const l of m.luces ?? []) {
+      if (!s.luces.has(claveCasilla(l.x, l.y))) continue;
+      ctx.beginPath();
+      ctx.arc(px(l.x) + (px(l.x + 1) - px(l.x)) / 2, py(l.y) + (py(l.y + 1) - py(l.y)) / 2, Math.min(r.anchoCasilla, r.altoCasilla) * cam.zoom * 0.42, 0, Math.PI * 2);
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.95)";
+      ctx.stroke();
+    }
+  }
+  // 6. Lo que se está pintando: verde lo que se pone, rojo lo que se quita
+  const t = o.trazo;
+  if (t) {
+    const { px, py } = lineas(cam, r);
+    ctx.fillStyle = t.borrar ? "rgba(239, 68, 68, 0.35)" : "rgba(34, 197, 94, 0.35)";
+    for (const [x, y] of t.casillas) ctx.fillRect(px(x), py(y), px(x + 1) - px(x), py(y + 1) - py(y));
+    ctx.strokeStyle = t.borrar ? "rgba(239, 68, 68, 0.9)" : "rgba(34, 197, 94, 0.95)";
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    for (const b of t.bordes) if (dentro(r, b)) trazarBorde(ctx, cam, r, b);
+    ctx.stroke();
+    if (t.rect) {
+      const x0 = Math.min(t.rect.desde.x, t.rect.hasta.x);
+      const y0 = Math.min(t.rect.desde.y, t.rect.hasta.y);
+      const x1 = Math.max(t.rect.desde.x, t.rect.hasta.x) + 1;
+      const y1 = Math.max(t.rect.desde.y, t.rect.hasta.y) + 1;
+      ctx.setLineDash([5, 4]);
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = "rgba(250, 250, 250, 0.9)";
+      ctx.strokeRect(px(x0) + 0.5, py(y0) + 0.5, px(x1) - px(x0), py(y1) - py(y0));
+      ctx.setLineDash([]);
+    }
+  }
+  ctx.restore();
+}
+
+/** Proporción de la miniatura de un mapa que hace Rust (`miniaturas.rs`, 256×144, recortada al centro). */
+export const PROPORCION_MINIATURA_MAPA = 256 / 144;
+
+type Caja = { x: number; y: number; w: number; h: number };
+
+/** Región centrada de `w`×`h` con la proporción `p` (el recorte de un `cover`). */
+function recorteCentrado(w: number, h: number, p: number): Caja {
+  return w / h > p ? { x: (w - h * p) / 2, y: 0, w: h * p, h } : { x: 0, y: (h - w / p) / 2, w, h: w / p };
+}
+
+/**
+ * Dónde cae el mapa entero (`ancho`×`alto`) dentro de un hueco de `cw`×`ch` que enseña su miniatura con `object-fit: cover`: la
+ * miniatura ya es el centro del mapa recortado a 16:9, y el `cover` vuelve a recortar su centro. Así la mazmorra se dibuja encima
+ * justo donde va.
+ */
+export function cajaSobreMiniatura(ancho: number, alto: number, cw: number, ch: number): Caja {
+  const r1 = recorteCentrado(ancho, alto, PROPORCION_MINIATURA_MAPA);
+  const r2 = recorteCentrado(r1.w, r1.h, cw / ch);
+  const escala = cw / r2.w;
+  return { x: -(r1.x + r2.x) * escala, y: -(r1.y + r2.y) * escala, w: ancho * escala, h: alto * escala };
+}
+
+/** El mapa entero centrado dentro de un hueco de `cw`×`ch` (sin recortar: un mapa sin imagen enseña toda su mazmorra). */
+export function cajaContenida(ancho: number, alto: number, cw: number, ch: number): Caja {
+  const escala = Math.min(cw / ancho, ch / alto);
+  return { x: (cw - ancho * escala) / 2, y: (ch - alto * escala) / 2, w: ancho * escala, h: alto * escala };
+}
+
+/**
+ * La mazmorra a escala dentro de un rectángulo (la miniatura del mapa en la lista): el suelo y los muros. `caja` es el rectángulo del
+ * canvas donde cae el mapa entero (con el recorte de un `object-fit: cover` ya aplicado).
+ */
+export function dibujarMazmorraEn(ctx: CanvasRenderingContext2D, m: Mazmorra, r: RejillaTablero, caja: { x: number; y: number; w: number; h: number }) {
+  const cam: Camara = { x: caja.x, y: caja.y, zoom: caja.w / r.ancho };
+  if (m.ocultar_fuera) negroFuera(ctx, cam, r, m, NEGRO_FUERA);
+  rellenarTramos(ctx, cam, r, m.suelo ?? [], (v) => css(desempaquetar(v)));
+  ctx.save();
+  ctx.lineWidth = 1;
+  for (const w of m.muros ?? []) {
+    if (!dentro(r, w.borde)) continue;
+    ctx.beginPath();
+    trazarBorde(ctx, cam, r, w.borde);
+    ctx.strokeStyle = cssMuro(w.color);
+    ctx.stroke();
+  }
+  ctx.restore();
+}

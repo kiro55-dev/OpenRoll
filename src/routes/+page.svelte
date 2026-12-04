@@ -1,5 +1,6 @@
 <!-- src/routes/+page.svelte -->
 <script lang="ts">
+  import { modoCreador } from "$lib/modoCreador.svelte";
   import { onMount } from "svelte";
   import { iniciarArrastreSO } from "$lib/arrastreSO";
   import { partida } from "$lib/partida.svelte";
@@ -48,7 +49,9 @@
     if (esJugador && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") return;
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z") {
       e.preventDefault();
-      void partida.restaurarPapelera();
+      // En el modo creador Ctrl+Z deshace la mazmorra (no toca la papelera)
+      if (modoCreador.activo) void modoCreador.deshacer();
+      else void partida.restaurarPapelera();
       return;
     }
     if (e.key === "Delete") {

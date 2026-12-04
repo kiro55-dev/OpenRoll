@@ -3,6 +3,14 @@
   import { ayuda } from "$lib/ajustesVista.svelte";
   import { onMount } from "svelte";
   import { partida, LIMITES_REJILLA } from "$lib/partida.svelte";
+  import { CAPAS_VISIBLES, HERRAMIENTAS, modoCreador } from "$lib/modoCreador.svelte";
+  import { rejillaAdmiteMazmorra } from "$lib/mazmorra";
+  import { rejillaDe } from "$lib/tablero";
+
+  // Un mapa con demasiadas casillas no admite mazmorra (Rust lo rechazaría): se avisa en vez de dejar pintar
+  const cabe = $derived(
+    !partida.mapaActual || rejillaAdmiteMazmorra(rejillaDe(partida.mapaActual.ancho, partida.mapaActual.alto, partida.mapaActual.rejilla))
+  );
 
   const { tamanoMin: TAMANO_MIN, tamanoMax: TAMANO_MAX, grosorMin: GROSOR_MIN, grosorMax: GROSOR_MAX } =
     LIMITES_REJILLA;
@@ -28,6 +36,8 @@
     return () => {
       window.removeEventListener("pointerdown", onPointerDownGlobal);
       void partida.guardarRejilla();
+      // Sin la barra no hay herramientas: el modo creador se apaga con ella
+      modoCreador.apagar();
     };
   });
 
@@ -72,7 +82,42 @@
 </script>
 
 <div class="barra-herramientas" class:desactivada={!partida.mapaActual} bind:this={barraRef}>
-  <button class="btn-lapiz" title={ayuda("Modo Dibujo")} disabled={!partida.mapaActual}>✏️</button>
+  <button
+    class="btn-lapiz"
+    class:activo={modoCreador.activo}
+    title={ayuda(modoCreador.activo ? "Volver al modo normal" : "Modo creador: dibujar una mazmorra sobre la rejilla (suelo, muros, puertas, oscuridad, luces)")}
+    aria-pressed={modoCreador.activo}
+    disabled={!partida.mapaActual}
+    onclick={() => modoCreador.alternar()}>✏️</button
+  >
+
+  {#if modoCreador.activo}
+    {#if !cabe}
+      <span class="aviso">Este mapa tiene demasiadas casillas para una mazmorra: agranda la rejilla</span>
+    {:else}
+      <!-- Las herramientas tienen sitio fijo: sus parámetros salen en el panel derecho, así nunca se mueven -->
+      <div class="herramientas" role="toolbar" aria-label="Herramientas de la mazmorra">
+        {#each HERRAMIENTAS as h (h.id)}
+          <button
+            class="herramienta"
+            class:elegida={modoCreador.herramienta === h.id}
+            title={`${h.nombre}${ayuda(": " + h.ayuda) ?? ""}`}
+            aria-label={h.nombre}
+            onclick={() => modoCreador.elegir(h.id)}>{h.icono}</button
+          >
+        {/each}
+      </div>
+
+      <div class="separador" aria-hidden="true"></div>
+
+      <fieldset class="capas" title={ayuda("Qué se dibuja mientras editas. Fuera del modo creador se ve todo como siempre")}>
+        <legend>Capas visibles</legend>
+        {#each CAPAS_VISIBLES as c (c.id)}
+          <label><input type="checkbox" bind:checked={modoCreador.ver[c.id]} /> {c.nombre}</label>
+        {/each}
+      </fieldset>
+    {/if}
+  {:else}
 
   <div class="control" class:apagado={!partida.mapaActual}>
     <label for="rejilla-tamano">Rejilla:</label>
@@ -134,6 +179,7 @@
     />
     <span class="porcentaje">{Math.round(partida.rejilla.opacidad * 100)}%</span>
   </div>
+  {/if}
 </div>
 
 <style>
@@ -163,5 +209,36 @@
     padding: 2px 4px;
   }
   .porcentaje { min-width: 32px; text-align: right; }
-  .btn-lapiz { background: none; border: none; cursor: pointer; font-size: 16px; }
+  .btn-lapiz { background: none; border: 1px solid transparent; border-radius: 4px; cursor: pointer; font-size: 16px; padding: 1px 4px; }
+  .btn-lapiz.activo { background: #3b2f12; border-color: #f59e0b; }
+  /* Dos filas fijas de botones: se rellenan por columnas */
+  .herramientas {
+    display: grid;
+    grid-template-rows: repeat(2, 30px);
+    grid-auto-flow: column;
+    grid-auto-columns: 32px;
+    gap: 4px;
+  }
+  .herramienta {
+    width: 32px; height: 30px; display: flex; align-items: center; justify-content: center; padding: 0;
+    background: #18181b; color: #e4e4e7; border: 1px solid #3f3f46; border-radius: 4px; cursor: pointer; font-size: 16px;
+  }
+  .herramienta:hover { border-color: #71717a; }
+  .herramienta.elegida { background: #1e3a5f; border-color: #38bdf8; }
+  .separador { align-self: stretch; width: 1px; background: #52525b; margin: 0 2px; }
+  .capas {
+    display: grid;
+    grid-template-columns: repeat(3, auto);
+    column-gap: 10px;
+    row-gap: 2px;
+    margin: 0;
+    padding: 0 8px 3px;
+    border: 1px solid #3f3f46;
+    border-radius: 4px;
+    font-size: 12px;
+    color: #d4d4d8;
+  }
+  .capas legend { padding: 0 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: #a1a1aa; }
+  .capas label { display: flex; align-items: center; gap: 3px; cursor: pointer; white-space: nowrap; }
+  .aviso { color: #fbbf24; font-size: 12px; }
 </style>

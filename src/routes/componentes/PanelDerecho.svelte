@@ -1,13 +1,23 @@
 <!-- src/routes/componentes/PanelDerecho.svelte -->
 <!-- Solo la estructura del panel: cada parte vive en su componente y lee el estado de los stores. -->
 <script>
+  import { esJugador } from "$lib/modo";
+  import { modoCreador } from "$lib/modoCreador.svelte";
   import FichasActivas from "./panel-derecho/FichasActivas.svelte";
   import ParametrosFicha from "./panel-derecho/ParametrosFicha.svelte";
+  import ParametrosHerramienta from "./panel-derecho/ParametrosHerramienta.svelte";
   import TiradasChat from "./panel-derecho/TiradasChat.svelte";
 </script>
 
 <aside class="panel-derecho">
-  <div class="sub-fichas-activas"><FichasActivas /></div>
+  <!-- En el modo creador (solo el host) el sitio de las instancias es para los parámetros de la herramienta -->
+  <div class="sub-fichas-activas">
+    {#if modoCreador.activo && !esJugador}
+      <ParametrosHerramienta />
+    {:else}
+      <FichasActivas />
+    {/if}
+  </div>
   <div class="sub-parametros"><ParametrosFicha /></div>
   <!-- El chat es de todos: las tiradas del jugador las hace el host y llegan con el nombre de quien tira -->
   <div class="sub-tiradas"><TiradasChat /></div>

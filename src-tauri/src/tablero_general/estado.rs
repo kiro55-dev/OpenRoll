@@ -114,6 +114,10 @@ pub enum DeltaPartida {
     MapaPublicoCambiado(Option<u16>),
     /// La casilla de un mapa: lo ven (o dejan de ver) los jugadores de la sala.
     MapaCompartido { id: u16, compartido: bool },
+    /// Cambia la mazmorra del mapa (modo creador), con los cambios ya resueltos: ver `mazmorra.rs`.
+    MazmorraCambiada { id_mapa: u16, cambios: crate::tablero_general::mazmorra::CambiosMazmorra },
+    /// Se abre o se cierra una puerta (todos sus bordes, ya resueltos).
+    PuertaAlternada { id_mapa: u16, bordes: Vec<crate::tablero_general::mazmorra::Borde>, abierta: bool },
     /// Empieza la batalla del mapa (ya resuelta: grupos, turno y vuelta 1). Ver `batalla.rs`.
     BatallaIniciada { id_mapa: u16, batalla: Batalla },
     /// Termina la batalla del mapa (todos sus grupos).
@@ -153,7 +157,8 @@ struct LineaDeltaRef<'a> {
 /// anteriores del programa (un delta o una variante de enum nuevos, un campo que no se puede perder...). Una versión que
 /// encuentra una partida de formato MAYOR no la abre ni la compacta: si lo hiciera, descartaría lo que no entiende y lo
 /// borraría al guardar. Las partidas de antes de este campo cuentan como 0.
-pub const VERSION_FORMATO: u32 = 1;
+/// 2: mazmorras (`Mapa.mazmorra`, deltas `MazmorraCambiada` y `PuertaAlternada`).
+pub const VERSION_FORMATO: u32 = 2;
 
 /// Solo la versión de formato, para leerla aunque el resto del snapshot no se pueda interpretar.
 #[derive(Deserialize)]
@@ -232,6 +237,9 @@ pub struct EstadoPartida {
     /// Hay una macro ejecutándose: lo que ella cambia no vuelve a disparar las de turno (ver `partida::registrar`). Efímero.
     #[serde(skip)]
     pub macros_en_curso: bool,
+    /// Lo que deshace cada edición de mazmorra hecha en esta sesión (mapa, cambios inversos), la última al final. Efímero: Ctrl+Z en el modo creador.
+    #[serde(skip)]
+    pub deshacer_mazmorra: Vec<(u16, crate::tablero_general::mazmorra::CambiosMazmorra)>,
 }
 
 /// El mapa que el host tiene abierto y el último COMPARTIDO que abrió: el jugador sigue al host, pero si este entra
@@ -310,6 +318,7 @@ impl Default for EstadoPartida {
             mapa_del_host: MapaDelHost::default(),
             restriccion_jugadores: Default::default(),
             macros_en_curso: false,
+            deshacer_mazmorra: Vec::new(),
         }
     }
 }
@@ -676,6 +685,16 @@ impl EstadoPartida {
                     m.compartido = *compartido;
                 }
             }
+            DeltaPartida::MazmorraCambiada { id_mapa, cambios } => {
+                if let Some(m) = self.mapas.iter_mut().find(|m| m.id == *id_mapa) {
+                    crate::tablero_general::mazmorra::aplicar(m, cambios);
+                }
+            }
+            DeltaPartida::PuertaAlternada { id_mapa, bordes, abierta } => {
+                if let Some(m) = self.mapas.iter_mut().find(|m| m.id == *id_mapa) {
+                    crate::tablero_general::mazmorra::poner_puertas(m, bordes, *abierta);
+                }
+            }
             DeltaPartida::BatallaIniciada { id_mapa, batalla } => {
                 if let Some(m) = self.mapas.iter_mut().find(|m| m.id == *id_mapa) {
                     m.batalla = Some(batalla.clone());
@@ -900,7 +919,7 @@ pub(crate) mod tests {
             color_opacidad: vec![255, 255, 255, 76],
             grosor: 1,
             orden: 0,
-            compartido: false, batalla: None,
+            compartido: false, batalla: None, mazmorra: None,
         }
     }
 

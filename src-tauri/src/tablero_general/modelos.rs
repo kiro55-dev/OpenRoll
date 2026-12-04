@@ -831,6 +831,11 @@ pub struct Mapa {
     /// (ver `batalla.rs`): `modificar_mapa` conserva la guardada.
     #[serde(default)]
     pub batalla: Option<Batalla>,
+
+    /// La mazmorra (suelo, muros, puertas, oscuridad, luces...) que el host dibuja en el modo creador; ver `mazmorra.rs`. Solo la
+    /// cambian sus deltas (`MazmorraCambiada`, `PuertaAlternada`): `modificar_mapa` conserva la guardada.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mazmorra: Option<crate::tablero_general::mazmorra::Mazmorra>,
 }
 
 /// Una batalla en curso en un mapa: uno o varios GRUPOS, cada uno con su turno y su contador de vueltas. Las instancias visibles

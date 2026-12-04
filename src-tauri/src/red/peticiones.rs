@@ -781,7 +781,7 @@ mod tests {
     fn mapa(id: u16, compartido: bool) -> Mapa {
         Mapa {
             id, id_zona: 1, nombre: id.to_string(), url_imagen_fondo: None, ancho: 1000, alto: 1000, rejilla: 50,
-            color_opacidad: vec![255, 255, 255, 76], grosor: 1, orden: 0, compartido, batalla: None,
+            color_opacidad: vec![255, 255, 255, 76], grosor: 1, orden: 0, compartido, batalla: None, mazmorra: None,
         }
     }
 

@@ -104,6 +104,8 @@ pub fn mapas_para(jugador: IdJugador, mapas: &[Mapa], instancias: &[Instancia]) 
         .filter(|m| m.compartido)
         .map(|m| {
             let mut m = m.clone();
+            // La mazmorra entera nunca sale: el jugador no sabe su forma de antemano (solo lo que ven sus fichas)
+            m.mazmorra = None;
             // Una oculta puede estar en un grupo de la batalla (la mete el host), pero a los jugadores no les llega nada de ella
             if let Some(b) = m.batalla.as_mut() {
                 for g in b.grupos.iter_mut() {
@@ -313,7 +315,7 @@ mod tests {
     fn mapa(id: u16, zona: u16, fondo: &str, compartido: bool) -> Mapa {
         Mapa {
             id, id_zona: zona, nombre: id.to_string(), url_imagen_fondo: Some(fondo.into()), ancho: 1000, alto: 1000,
-            rejilla: 50, color_opacidad: vec![255, 255, 255, 76], grosor: 1, orden: 0, compartido, batalla: None,
+            rejilla: 50, color_opacidad: vec![255, 255, 255, 76], grosor: 1, orden: 0, compartido, batalla: None, mazmorra: None,
         }
     }
 
@@ -329,6 +331,15 @@ mod tests {
         let z: Vec<u16> = zonas_para(4, &zonas, &mapas).iter().map(|z| z.id).collect();
         assert_eq!(z, vec![1, 2], "la 3 no tiene ningún mapa compartido");
         assert!(zonas_para(4, &zonas, &[mapa(1, 1, "x", false)]).is_empty());
+    }
+
+    #[test]
+    fn la_mazmorra_de_un_mapa_no_le_llega_a_un_jugador() {
+        let mut con = mapa(1, 1, "imagenes/a.png", true);
+        con.mazmorra = Some(crate::tablero_general::mazmorra::Mazmorra { metros_casilla: 3.0, ..Default::default() });
+        let mapas = vec![con];
+        assert!(mapas_para(ID_HOST, &mapas, &[])[0].mazmorra.is_some(), "el host la ve");
+        assert!(mapas_para(4, &mapas, &[])[0].mazmorra.is_none());
     }
 
     #[test]

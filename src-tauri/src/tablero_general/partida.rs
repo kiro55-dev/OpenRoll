@@ -18,6 +18,7 @@ use crate::tablero_general::estado::{self, DeltaPartida, EstadoPartida};
 use crate::tablero_general::imagenes;
 use crate::tablero_general::instancias;
 use crate::tablero_general::jugadores;
+use crate::tablero_general::mazmorra::{self, Borde, EdicionMazmorra};
 use crate::tablero_general::miniaturas::{self, Tipo};
 use crate::tablero_general::modelos::*;
 use crate::tablero_general::papelera;
@@ -1043,7 +1044,7 @@ pub fn crear_mapa(
         color_opacidad: vec![255, 255, 255, 76],
         grosor: 1,
         orden,
-        compartido: false, batalla: None,
+        compartido: false, batalla: None, mazmorra: None,
     };
 
     registrar(&mut est, &state.almacen, DeltaPartida::MapaCreado(zona, nuevo_mapa.clone()));
@@ -1061,6 +1062,7 @@ pub fn modificar_mapa(mut mapa: Mapa, state: State<'_, AppState>) -> Result<(), 
 
     mapa.compartido = guardado.compartido;
     mapa.batalla = guardado.batalla.clone();
+    mapa.mazmorra = guardado.mazmorra.clone();
     (mapa.ancho, mapa.alto) = if guardado.url_imagen_fondo == mapa.url_imagen_fondo {
         (guardado.ancho, guardado.alto)
     } else {
@@ -1213,6 +1215,67 @@ pub fn compartir_mapa(id: u16, compartido: bool, state: State<'_, AppState>) -> 
     }
     state.red.avisar(); // la ventana de la sala lista los mapas compartidos
     Ok(())
+}
+
+/// Modo creador: el host cambia la mazmorra de un mapa (pinta suelo, pone muros o puertas, oscuridad, luces...). Rust valida
+/// la edición y la resuelve (muros automáticos incluidos, ver `mazmorra::resolver`) en UN delta; sin cambios no hay delta.
+/// Devuelve el mapa como queda.
+#[tauri::command]
+pub fn editar_mazmorra(id_mapa: u16, edicion: EdicionMazmorra, state: State<'_, AppState>) -> Result<Mapa, String> {
+    editar_mazmorra_en(id_mapa, &edicion, &state)
+}
+
+pub fn editar_mazmorra_en(id_mapa: u16, edicion: &EdicionMazmorra, state: &AppState) -> Result<Mapa, String> {
+    let mut est = state.lock();
+    let mapa = est.mapas.iter().find(|m| m.id == id_mapa).ok_or("Ese mapa no existe")?;
+    let cambios = mazmorra::resolver(mapa, edicion)?;
+    if !cambios.vacio() {
+        let inverso = mazmorra::inverso(mapa, &cambios);
+        registrar(&mut est, &state.almacen, DeltaPartida::MazmorraCambiada { id_mapa, cambios });
+        est.deshacer_mazmorra.push((id_mapa, inverso));
+        if est.deshacer_mazmorra.len() > MAX_DESHACER_MAZMORRA {
+            est.deshacer_mazmorra.remove(0);
+        }
+    }
+    est.mapas.iter().find(|m| m.id == id_mapa).cloned().ok_or_else(|| "Ese mapa no existe".into())
+}
+
+/// Cuántas ediciones de mazmorra se pueden deshacer.
+const MAX_DESHACER_MAZMORRA: usize = 100;
+
+/// Ctrl+Z en el modo creador: deshace la última edición de mazmorra de esta sesión (no los cambios de puertas del juego).
+/// Devuelve el mapa como queda, o `None` si no hay nada que deshacer.
+#[tauri::command]
+pub fn deshacer_mazmorra(state: State<'_, AppState>) -> Result<Option<Mapa>, String> {
+    deshacer_mazmorra_en(&state)
+}
+
+pub fn deshacer_mazmorra_en(state: &AppState) -> Result<Option<Mapa>, String> {
+    let mut est = state.lock();
+    while let Some((id_mapa, cambios)) = est.deshacer_mazmorra.pop() {
+        if !est.mapas.iter().any(|m| m.id == id_mapa) {
+            continue; // el mapa ya no existe (está en la papelera): se pasa a lo anterior
+        }
+        if !cambios.vacio() {
+            registrar(&mut est, &state.almacen, DeltaPartida::MazmorraCambiada { id_mapa, cambios });
+        }
+        return Ok(est.mapas.iter().find(|m| m.id == id_mapa).cloned());
+    }
+    Ok(None)
+}
+
+/// Abre o cierra la puerta de ese borde (con todos los bordes de puerta seguidos a él). Devuelve el mapa como queda.
+#[tauri::command]
+pub fn alternar_puerta(id_mapa: u16, borde: Borde, state: State<'_, AppState>) -> Result<Mapa, String> {
+    alternar_puerta_en(id_mapa, borde, &state)
+}
+
+pub fn alternar_puerta_en(id_mapa: u16, borde: Borde, state: &AppState) -> Result<Mapa, String> {
+    let mut est = state.lock();
+    let mapa = est.mapas.iter().find(|m| m.id == id_mapa).ok_or("Ese mapa no existe")?;
+    let (bordes, abierta) = mazmorra::resolver_puerta(mapa, borde)?;
+    registrar(&mut est, &state.almacen, DeltaPartida::PuertaAlternada { id_mapa, bordes, abierta });
+    est.mapas.iter().find(|m| m.id == id_mapa).cloned().ok_or_else(|| "Ese mapa no existe".into())
 }
 
 /// Ids de los mapas que ven los jugadores.
@@ -2447,7 +2510,7 @@ mod tests_fondos_antiguos {
     fn mapa(id: u16, fondo: Option<String>) -> Mapa {
         Mapa {
             id, id_zona: 1, nombre: id.to_string(), url_imagen_fondo: fondo, ancho: 1000, alto: 1000, rejilla: 50,
-            color_opacidad: vec![255, 255, 255, 76], grosor: 1, orden: 0, compartido: false, batalla: None,
+            color_opacidad: vec![255, 255, 255, 76], grosor: 1, orden: 0, compartido: false, batalla: None, mazmorra: None,
         }
     }
 

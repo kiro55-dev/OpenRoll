@@ -20,6 +20,7 @@
   import MenuContextual from "../comunes/MenuContextual.svelte";
   import ArrastreFlotante from "../comunes/ArrastreFlotante.svelte";
   import VentanaReemplazoImagen from "./VentanaReemplazoImagen.svelte";
+  import MiniaturaMapa from "./MiniaturaMapa.svelte";
 
   let editandoId = $state<number | null>(null);
   let textoEdicion = $state("");
@@ -126,6 +127,11 @@
           <!-- Contenedor de imagen blindado para no interceptar clics/arrastres -->
           {#if conversionImagen.enCurso(m.id, !!miniaturas.de(m.url_imagen_fondo))}
             <div class="contenedor-low"><span class="convirtiendo"><TextoConvirtiendo /></span></div>
+          {:else if !esJugador && m.mazmorra}
+            <!-- Con mazmorra (solo el host): se dibuja encima de la miniatura, o en su lugar si no hay imagen -->
+            <div class="contenedor-low">
+              <MiniaturaMapa mapa={m} imagen={miniaturas.de(m.url_imagen_fondo)} />
+            </div>
           {:else if miniaturas.de(m.url_imagen_fondo)}
             <div class="contenedor-low">
               <img src={miniaturas.de(m.url_imagen_fondo)} alt="" class="img-low" draggable="false" />
@@ -182,7 +188,11 @@
 <ArrastreFlotante {lista}>
   {#if lista.item}
     <div class="tarjeta-mapa clon seleccionado">
-      {#if miniaturas.de(lista.item.url_imagen_fondo)}
+      {#if !esJugador && lista.item.mazmorra}
+        <div class="contenedor-low">
+          <MiniaturaMapa mapa={lista.item} imagen={miniaturas.de(lista.item.url_imagen_fondo)} />
+        </div>
+      {:else if miniaturas.de(lista.item.url_imagen_fondo)}
         <div class="contenedor-low">
           <img src={miniaturas.de(lista.item.url_imagen_fondo)} alt="" class="img-low" />
         </div>

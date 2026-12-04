@@ -367,7 +367,7 @@ impl EstadoPartida {
             grosor: 1,
             orden: 0,
             compartido: false,
-            batalla: None,
+            batalla: None, mazmorra: None,
         }];
         e.ajustar_a_definiciones();
         e

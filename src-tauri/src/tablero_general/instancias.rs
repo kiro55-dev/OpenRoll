@@ -298,7 +298,7 @@ mod tests {
             color_opacidad: vec![255, 255, 255, 76],
             grosor: 1,
             orden: 0,
-            compartido: false, batalla: None,
+            compartido: false, batalla: None, mazmorra: None,
         }
     }
 
