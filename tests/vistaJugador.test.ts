@@ -20,6 +20,43 @@ describe("niebla de un jugador", () => {
     const v = velosDeNiebla(m);
     expect(v.atenuado).toEqual([[0, 1, 1, 1]]);
     expect(v.oscuro).toEqual([[5, 5, 5, 1]]);
+    // (0,0) solo toca lo explorado (que se recuerda): no está a media luz
+    expect(v.penumbra).toEqual([]);
+  });
+
+  it("lo explorado y oscuro lleva solo el velo suave, no los dos", () => {
+    const v = velosDeNiebla({
+      metros_casilla: 1.5,
+      suelo: [[0, 0, 1, 1]],
+      explorado: [[0, 0, 1, 1]],
+      oscuro: [[0, 0, 1, 1]]
+    });
+    expect(v.atenuado).toEqual([[0, 0, 1, 1]]);
+    expect(v.oscuro).toEqual([]);
+  });
+
+  it("lo que se ve junto a una casilla a oscuras queda a media luz, salvo con un muro o una puerta cerrada en medio", () => {
+    // Fila 0: (0..2) visibles; (3,0) oscura sin ver, (0,1) niebla bajo (0,0), (1,1) niebla con muro encima, (2,1) con puerta abierta
+    const m: Mazmorra = {
+      metros_casilla: 1.5,
+      suelo: [[0, 0, 2, 1]],
+      visible: [[0, 0, 2, 1]],
+      oscuro: [[0, 3, 3, 1]],
+      niebla: [[1, 0, 2, 1]],
+      muros: [
+        { borde: { x: 1, y: 1, vertical: false }, color: [0, 0, 0, 255], grosor: 2 },
+        { borde: { x: 2, y: 1, vertical: false }, color: [0, 0, 0, 255], grosor: 2, puerta: true }
+      ]
+    };
+    // (0,0) por la niebla de abajo, (2,0) por la oscura de la derecha y por la puerta abierta; (1,0) tiene un muro debajo
+    expect(velosDeNiebla(m).penumbra).toEqual([
+      [0, 0, 0, 1],
+      [0, 2, 2, 1]
+    ]);
+    // Cerrada, la puerta tapa (y sin la oscura de la derecha, (2,0) ya no toca nada a oscuras)
+    m.muros![1].puerta = false;
+    m.oscuro = [];
+    expect(velosDeNiebla(m).penumbra).toEqual([[0, 0, 0, 1]]);
   });
 
   it("sin nada visible, todo lo explorado se atenúa", () => {
@@ -78,6 +115,15 @@ describe("Vista jugador (host)", () => {
     await vistaJugador.refrescar();
     expect(pedidas).toBe(antes);
     expect(partida.instanciasVisibles).toHaveLength(2);
+  });
+
+  it("mover una ficha vuelve a leer lo que ven los jugadores (la niebla cambia al momento)", async () => {
+    const { partida, vistaJugador } = await cargar();
+    await vistaJugador.alternar();
+    const antes = pedidas;
+    await partida.moverInstancia(1, { id_mapa: 3, casilla: { x: 4, y: 0 } });
+    await new Promise((res) => setTimeout(res, 0));
+    expect(pedidas).toBeGreaterThan(antes);
   });
 
   it("varias relecturas a la vez acaban con la última", async () => {

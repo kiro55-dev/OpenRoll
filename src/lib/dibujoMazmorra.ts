@@ -25,10 +25,12 @@ export interface OpcionesDibujoMazmorra {
 /** Lo negro de fuera de la mazmorra: del todo en el modo normal; en el modo creador deja ver algo de la imagen para trazar. */
 const NEGRO_FUERA = "rgb(0, 0, 0)";
 const NEGRO_FUERA_CREADOR = "rgba(0, 0, 0, 0.75)";
-/** Lo explorado que los jugadores ya no ven: se ve el suelo, apagado. */
-const VELO_EXPLORADO = "rgba(24, 24, 27, 0.6)";
+/** Lo explorado que los jugadores ya no ven (claro u oscuro): se ve el suelo, algo apagado. */
+const VELO_EXPLORADO = "rgba(24, 24, 27, 0.35)";
 /** Lo oscuro que los jugadores no ven ahora (fuera de la mazmorra se intuye la imagen). */
 const VELO_OSCURO = "rgba(0, 0, 0, 0.65)";
+/** Lo que se ve justo al lado de una casilla a oscuras: a media luz (50 %). */
+const VELO_PENUMBRA = "rgba(0, 0, 0, 0.5)";
 
 const css = ([r, g, b, a]: readonly number[], alfa = a / 255) => `rgba(${r}, ${g}, ${b}, ${alfa})`;
 /** Los muros no tienen transparencia (aunque una partida vieja guarde otra A). */
@@ -91,6 +93,7 @@ export function dibujarMazmorra(ctx: CanvasRenderingContext2D, cam: Camara, r: R
       const velos = velosDeNiebla(m);
       rellenarTramos(ctx, cam, r, velos.atenuado, () => VELO_EXPLORADO);
       rellenarTramos(ctx, cam, r, velos.oscuro, () => VELO_OSCURO);
+      rellenarTramos(ctx, cam, r, velos.penumbra, () => VELO_PENUMBRA);
     }
     // 2. Ayudas del modo creador: oscuridad y zona inicial
     if (o.creador && o.ver.oscuridad) rellenarTramos(ctx, cam, r, m.oscuro ?? [], () => "rgba(8, 8, 35, 0.55)");

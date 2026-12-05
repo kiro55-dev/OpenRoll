@@ -1567,6 +1567,8 @@ class Partida {
       return undefined;
     } finally {
       this.instancias = await invoke<Instancia[]>("obtener_instancias_activas");
+      // Mover, rotar, ocultar… cambia lo que ven y exploran las fichas: «Vista jugador» lo vuelve a leer
+      void vistaJugador.refrescar();
     }
   }
 

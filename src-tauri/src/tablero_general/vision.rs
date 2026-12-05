@@ -12,7 +12,8 @@
 //  * Lo que los jugadores tienen A LA VISTA: lo que ven sus fichas y, fuera de la mazmorra, todo lo que no es oscuro
 //    (fuera de la mazmorra solo se esconden las zonas oscuras que nadie observa).
 //  * El suelo que se ve queda EXPLORADO (`Mazmorra.explorado`, se guarda): lo registra `partida::registrar` tras cada cambio
-//    que pueda cambiar la visión (`afecta`), nunca al repetir el log.
+//    que pueda cambiar la visión (`afecta`), nunca al repetir el log. También lo que no es suelo pero toca un muro: así se
+//    recuerda ese muro (un jugador solo recibe los muros que tocan algo visto, ver `vista_mazmorra`).
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::tablero_general::estado::{DeltaPartida, EstadoPartida};
@@ -348,16 +349,29 @@ pub fn recalcular_todo(est: &mut EstadoPartida) {
     est.vision = vision;
 }
 
-/// Lo que acaban de descubrir los jugadores en cada mapa: suelo visible que aún no estaba explorado. (Para registrarlo.)
+/// Los cuatro bordes de una casilla (arriba, abajo, izquierda, derecha).
+fn bordes_de_celda((x, y): Celda) -> [Borde; 4] {
+    [
+        Borde { x, y, vertical: false },
+        Borde { x, y: y + 1, vertical: false },
+        Borde { x, y, vertical: true },
+        Borde { x: x + 1, y, vertical: true },
+    ]
+}
+
+/// Lo que acaban de descubrir los jugadores en cada mapa: lo visible que aún no estaba explorado y es suelo o toca un muro
+/// (lo que no es suelo solo hace falta recordarlo por sus muros). (Para registrarlo.)
 pub fn descubierto(est: &EstadoPartida) -> Vec<(u16, CambiosMazmorra)> {
     let mut nuevos = vec![];
     for mapa in &est.mapas {
         let (Some(m), Some(v)) = (mapa.mazmorra.as_ref(), est.vision.get(&mapa.id)) else { continue };
         let explorado = densa(&m.explorado);
+        let muros: HashSet<Borde> = m.muros.iter().map(|w| w.borde).collect();
+        let toca_muro = |c: Celda| bordes_de_celda(c).iter().any(|b| muros.contains(b));
         let celdas: CapaDensa = v
             .visibles
             .iter()
-            .filter(|c| v.suelo.contains(c) && !explorado.contains_key(&(c.1, c.0)))
+            .filter(|&&c| (v.suelo.contains(&c) || toca_muro(c)) && !explorado.contains_key(&(c.1, c.0)))
             .map(|&(x, y)| ((y, x), 1))
             .collect();
         if !celdas.is_empty() {
@@ -383,22 +397,24 @@ fn capa_de(celdas: impl Iterator<Item = Celda>) -> mazmorra::Capa {
 }
 
 /// La mazmorra tal como la recibe un jugador: el suelo descubierto (explorado, zona inicial o visible ahora), los muros que
-/// tocan algo que no es mazmorra o algo descubierto, la oscuridad de eso mismo, qué se ve ahora (`visible`) y el suelo por
+/// tocan una casilla vista (explorada, zona inicial o visible ahora; así de una sala sin ver no sale ni el borde), la oscuridad
+/// de lo que no es suelo y del suelo descubierto, qué se ve ahora (`visible`) y el suelo por
 /// descubrir (`niebla`, que se pinta negro; no sale con `ocultar_fuera`). Nunca las luces ni la zona inicial como tal.
 pub fn vista_mazmorra(m: &Mazmorra, v: &VisionMapa) -> Mazmorra {
     let r = v.rejilla.unwrap_or(Rejilla { columnas: 0, filas: 0 });
     let suelo = densa(&m.suelo);
-    let descubierto: BTreeSet<Celda> = mazmorra::casillas_de(&m.explorado)
+    // Lo visto (suelo o no): explorado, zona inicial o visible ahora
+    let visto: BTreeSet<Celda> = mazmorra::casillas_de(&m.explorado)
         .chain(mazmorra::casillas_de(&m.inicial))
         .chain(v.visibles.iter().copied())
-        .filter(|&(x, y)| suelo.contains_key(&(y, x)))
         .collect();
+    let descubierto: BTreeSet<Celda> = visto.iter().copied().filter(|&(x, y)| suelo.contains_key(&(y, x))).collect();
     let se_ve = |c: Celda| !suelo.contains_key(&(c.1, c.0)) || descubierto.contains(&c);
     let suelo_visto: CapaDensa = suelo.iter().filter(|(k, _)| descubierto.contains(&(k.1, k.0))).map(|(&k, &v)| (k, v)).collect();
     let muros = m
         .muros
         .iter()
-        .filter(|w| mazmorra::lados_de_borde(r, w.borde).into_iter().flatten().any(se_ve))
+        .filter(|w| mazmorra::lados_de_borde(r, w.borde).into_iter().flatten().any(|c| visto.contains(&c)))
         .cloned()
         .collect();
     let oscuro = capa_de(mazmorra::casillas_de(&m.oscuro).filter(|&c| se_ve(c)));
@@ -584,6 +600,38 @@ mod tests {
         // Con «negro fuera» no sale la niebla (no se revela la silueta)
         let negro = Mazmorra { ocultar_fuera: true, ..m };
         assert!(vista_mazmorra(&negro, &v).niebla.is_empty());
+    }
+
+    #[test]
+    fn de_una_sala_sin_ver_no_sale_ni_el_borde() {
+        // Sala A (x 0..2) con su contorno; sala B (x 6..8) aparte, con el suyo; en medio, fuera de la mazmorra, un muro suelto
+        // en x = 4. La ficha está en A: ve A y su contorno, pero ni el contorno de B ni el muro suelto (A tapa lo de fuera).
+        let contorno = |x0: u16, x1: u16| -> Vec<Muro> {
+            let mut v = vec![];
+            for y in 0..8 {
+                v.push(muro(x0, y, true));
+                v.push(muro(x1 + 1, y, true));
+            }
+            for x in x0..=x1 {
+                v.push(muro(x, 0, false));
+                v.push(muro(x, 8, false));
+            }
+            v
+        };
+        let mut muros = contorno(0, 2);
+        muros.extend(contorno(6, 8));
+        muros.push(muro(4, 3, true));
+        let suelo = [todo(0, 2, 0, 7), todo(6, 8, 0, 7)].concat();
+        let m = Mazmorra { suelo, muros, ..Default::default() };
+        let mapa = mapa_con(m.clone());
+        let v = calcular(&mapa, &[ficha(1, 1, 3, 0, vec![1])]).unwrap();
+        let vista = vista_mazmorra(&m, &v);
+        assert!(vista.muros.iter().all(|w| w.borde.x <= 3), "solo el contorno de A: {:?}", vista.muros.iter().map(|w| w.borde).collect::<Vec<_>>());
+        assert_eq!(vista.muros.len(), 8 * 2 + 3 * 2);
+        // Explorado el pasillo de fuera junto al muro suelto, ese muro se recuerda aunque ya no se vea
+        let explorado = todo(3, 3, 3, 3);
+        let vista = vista_mazmorra(&Mazmorra { explorado, ..m }, &v);
+        assert!(vista.muros.iter().any(|w| w.borde == Borde { x: 4, y: 3, vertical: true }));
     }
 
     #[test]

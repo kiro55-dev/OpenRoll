@@ -52,22 +52,44 @@ export interface Mazmorra {
 }
 
 /**
- * Los velos de la niebla de un jugador (mazmorra tal como la recibe, `vista_mazmorra`): el suelo explorado que no se ve ahora
- * (atenuado) y lo oscuro que no se ve ahora (a oscuras). Puro, para el dibujo.
+ * Los velos de la niebla de un jugador (mazmorra tal como la recibe, `vista_mazmorra`). Puro, para el dibujo; cada casilla lleva
+ * como mucho UN velo (antes lo explorado y oscuro llevaba dos y quedaba casi negro):
+ * - `atenuado`: el suelo explorado que no se ve ahora (sea claro u oscuro): velo suave, se recuerda.
+ * - `oscuro`: lo oscuro que no se ve ahora y no es suelo explorado (fuera de la mazmorra, en general): velo fuerte.
+ * - `penumbra`: las casillas VISIBLES que tocan (por un lado, sin muro ni puerta cerrada entre medias) una casilla a oscuras
+ *   que no se recuerda (oscura sin explorar, niebla, o el negro de «negro fuera»): a media luz, para que el borde de lo que se ve
+ *   no sea un corte seco.
  */
-export function velosDeNiebla(m: Mazmorra): { atenuado: Capa; oscuro: Capa } {
+export function velosDeNiebla(m: Mazmorra): { atenuado: Capa; oscuro: Capa; penumbra: Capa } {
   const visible = densa(m.visible);
-  const fuera = (capa: Capa | undefined) => {
-    const d = new Map<string, number>();
-    for (const [k] of densa(capa)) if (!visible.has(k)) d.set(k, 1);
-    return capaDeDensa(d);
-  };
   const explorado = densa(m.explorado);
   const suelo = densa(m.suelo);
-  // El suelo recibido que no es explorado ni visible no existe (Rust no lo manda); lo explorado no visible se atenúa
+  const oscuro = densa(m.oscuro);
+  const niebla = densa(m.niebla);
   const atenuado = new Map<string, number>();
   for (const [k] of suelo) if (explorado.has(k) && !visible.has(k)) atenuado.set(k, 1);
-  return { atenuado: capaDeDensa(atenuado), oscuro: fuera(m.oscuro) };
+  const aOscuras = new Map<string, number>();
+  for (const [k] of oscuro) if (!visible.has(k) && !atenuado.has(k)) aOscuras.set(k, 1);
+
+  // Bordes que tapan: muros y puertas cerradas (`puerta: true` = abierta)
+  const tapan = new Set((m.muros ?? []).filter((w) => w.puerta !== true).map((w) => claveBorde(w.borde)));
+  const sinVer = (x: number, y: number) => {
+    const k = claveCasilla(x, y);
+    if (visible.has(k)) return false;
+    return aOscuras.has(k) || niebla.has(k) || (!!m.ocultar_fuera && !suelo.has(k));
+  };
+  const penumbra = new Map<string, number>();
+  for (const [k] of visible) {
+    const [x, y] = k.split(",").map(Number);
+    const vecinos: [number, number, Borde][] = [
+      [x - 1, y, { x, y, vertical: true }],
+      [x + 1, y, { x: x + 1, y, vertical: true }],
+      [x, y - 1, { x, y, vertical: false }],
+      [x, y + 1, { x, y: y + 1, vertical: false }]
+    ];
+    if (vecinos.some(([vx, vy, b]) => vx >= 0 && vy >= 0 && !tapan.has(claveBorde(b)) && sinVer(vx, vy))) penumbra.set(k, 1);
+  }
+  return { atenuado: capaDeDensa(atenuado), oscuro: capaDeDensa(aOscuras), penumbra: capaDeDensa(penumbra) };
 }
 
 export interface EstiloMuro {

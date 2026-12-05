@@ -284,7 +284,7 @@ su pantalla relee. Las peticiones de un jugador se ejecutan **en orden**, una a 
   `clean`/`c` solo lo puede usar el host, y solo el host puede tirar en privado (casilla «Pública» de la barra de dados: desmarcada, la tirada no llega a los jugadores). El historial personal (↑ ↓) de cada jugador se guarda en el disco del host (`historial_jugador_<id>.txt`, máx. 100) y lo recupera al reconectar (`obtener_historial_personal`); se borra al quitarlo de la partida.
 - **Mazmorras: niebla y puertas (protocolo 20).** Un mapa con mazmorra le llega al jugador con la mazmorra FILTRADA
   (`vision::vista_mazmorra`, igual para todos los jugadores): solo el suelo descubierto (explorado, zona inicial o visible
-  ahora), los muros y puertas que tocan algo que no es mazmorra o algo descubierto, la oscuridad de eso, `visible` (lo que
+  ahora), los muros y puertas que tocan una casilla vista (explorada, zona inicial o visible ahora; de una sala sin ver no sale ni el borde), la oscuridad de eso, `visible` (lo que
   ven ahora las fichas de los jugadores) y `niebla` (el suelo por descubrir, que se pinta negro; con «Fuera de la mazmorra,
   negro» no se manda, para no revelar la silueta). Nunca las luces ni la zona inicial como tal. Las instancias ajenas que los
   jugadores no tienen a la vista (en la mazmorra, lo que no ven sus fichas; fuera, lo oscuro que nadie observa) no se envían,
