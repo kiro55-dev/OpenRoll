@@ -4,14 +4,18 @@
 //  * Siempre: el suelo con su color, los muros (opacos) con su grosor y las puertas (cerrada maciza, abierta discontinua) y, si el
 //    mapa lo pide (`ocultar_fuera`), negro todo lo que no es mazmorra: el canvas va encima del fondo, así que dentro de la
 //    mazmorra el suelo con transparencia deja ver la imagen.
+//  * Para un jugador (o el host en «Vista jugador»): la mazmorra ya filtrada por Rust; el suelo por descubrir en negro, lo
+//    explorado que no se ve ahora atenuado y lo oscuro que no se ve, a oscuras.
 //  * En el modo creador: la oscuridad, la zona inicial, las luces con su radio, lo seleccionado y lo que se está pintando; cada
 //    capa se puede esconder («Capas visibles»).
 import type { Camara, RejillaTablero } from "$lib/tablero";
-import { claveBorde, claveCasilla, desempaquetar, extremosBorde, type Borde, type Mazmorra, type SeleccionMazmorra } from "$lib/mazmorra";
+import { claveBorde, claveCasilla, desempaquetar, extremosBorde, velosDeNiebla, type Borde, type Mazmorra, type SeleccionMazmorra } from "$lib/mazmorra";
 import type { CapaVisible, VistaTrazo } from "$lib/modoCreador.svelte";
 
 export interface OpcionesDibujoMazmorra {
   creador: boolean;
+  /** Se dibuja como lo ve un jugador (o el host en «Vista jugador»): la mazmorra ya viene filtrada, con su niebla. */
+  jugador?: boolean;
   /** Capas que se ven en el modo creador (fuera de él, todas). */
   ver: Record<CapaVisible, boolean>;
   seleccion: SeleccionMazmorra | null;
@@ -21,6 +25,10 @@ export interface OpcionesDibujoMazmorra {
 /** Lo negro de fuera de la mazmorra: del todo en el modo normal; en el modo creador deja ver algo de la imagen para trazar. */
 const NEGRO_FUERA = "rgb(0, 0, 0)";
 const NEGRO_FUERA_CREADOR = "rgba(0, 0, 0, 0.75)";
+/** Lo explorado que los jugadores ya no ven: se ve el suelo, apagado. */
+const VELO_EXPLORADO = "rgba(24, 24, 27, 0.6)";
+/** Lo oscuro que los jugadores no ven ahora (fuera de la mazmorra se intuye la imagen). */
+const VELO_OSCURO = "rgba(0, 0, 0, 0.65)";
 
 const css = ([r, g, b, a]: readonly number[], alfa = a / 255) => `rgba(${r}, ${g}, ${b}, ${alfa})`;
 /** Los muros no tienen transparencia (aunque una partida vieja guarde otra A). */
@@ -74,8 +82,16 @@ export function dibujarMazmorra(ctx: CanvasRenderingContext2D, cam: Camara, r: R
   if (m) {
     // 0. Lo que no es mazmorra, negro
     if (m.ocultar_fuera) negroFuera(ctx, cam, r, m, o.creador ? NEGRO_FUERA_CREADOR : NEGRO_FUERA);
+    // Un jugador: el suelo por descubrir, negro del todo (con «negro fuera» ya lo es: Rust no lo manda)
+    if (o.jugador) rellenarTramos(ctx, cam, r, m.niebla ?? [], () => NEGRO_FUERA);
     // 1. Suelo
     if (!o.creador || o.ver.suelo) rellenarTramos(ctx, cam, r, m.suelo ?? [], (v) => css(desempaquetar(v)));
+    // Un jugador: lo explorado que ahora no ve, atenuado; lo oscuro que no ve, a oscuras
+    if (o.jugador) {
+      const velos = velosDeNiebla(m);
+      rellenarTramos(ctx, cam, r, velos.atenuado, () => VELO_EXPLORADO);
+      rellenarTramos(ctx, cam, r, velos.oscuro, () => VELO_OSCURO);
+    }
     // 2. Ayudas del modo creador: oscuridad y zona inicial
     if (o.creador && o.ver.oscuridad) rellenarTramos(ctx, cam, r, m.oscuro ?? [], () => "rgba(8, 8, 35, 0.55)");
     if (o.creador && o.ver.inicial) {

@@ -45,6 +45,29 @@ export interface Mazmorra {
   luces?: Luz[];
   /** Lo que no es mazmorra se ve negro, como si no existiera (dentro, el suelo con transparencia deja ver el fondo). */
   ocultar_fuera?: boolean;
+  /** Solo en lo que recibe un jugador (derivado, ver `vision::vista_mazmorra`): lo que ven ahora las fichas de los jugadores. */
+  visible?: Capa;
+  /** Solo en lo que recibe un jugador: el suelo por descubrir (se pinta negro). Vacío con `ocultar_fuera`. */
+  niebla?: Capa;
+}
+
+/**
+ * Los velos de la niebla de un jugador (mazmorra tal como la recibe, `vista_mazmorra`): el suelo explorado que no se ve ahora
+ * (atenuado) y lo oscuro que no se ve ahora (a oscuras). Puro, para el dibujo.
+ */
+export function velosDeNiebla(m: Mazmorra): { atenuado: Capa; oscuro: Capa } {
+  const visible = densa(m.visible);
+  const fuera = (capa: Capa | undefined) => {
+    const d = new Map<string, number>();
+    for (const [k] of densa(capa)) if (!visible.has(k)) d.set(k, 1);
+    return capaDeDensa(d);
+  };
+  const explorado = densa(m.explorado);
+  const suelo = densa(m.suelo);
+  // El suelo recibido que no es explorado ni visible no existe (Rust no lo manda); lo explorado no visible se atenúa
+  const atenuado = new Map<string, number>();
+  for (const [k] of suelo) if (explorado.has(k) && !visible.has(k)) atenuado.set(k, 1);
+  return { atenuado: capaDeDensa(atenuado), oscuro: fuera(m.oscuro) };
 }
 
 export interface EstiloMuro {
@@ -70,7 +93,8 @@ export type EdicionMazmorra =
   | { Estilo: { casillas: Capa; bordes: Borde[]; luces: Casilla[]; cambio: CambioEstilo } }
   | { Borrar: { casillas: Capa; bordes: Borde[]; luces: Casilla[]; muro: EstiloMuro } }
   | { MetrosCasilla: number }
-  | { OcultarFuera: boolean };
+  | { OcultarFuera: boolean }
+  | "OlvidarExplorado";
 
 export const METROS_CASILLA_DEFECTO = 1.5;
 export const MIN_METROS_CASILLA = 0.1;

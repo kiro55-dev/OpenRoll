@@ -76,6 +76,8 @@ pub(crate) fn registrar(est: &mut EstadoPartida, almacen: &Almacen, delta: Delta
     let antes = recursos::afecta_a_recursos(&delta).then(|| recursos::referencias(est));
     // Quién tenía el turno, para lanzar las macros ONTURN de quien lo recibe (aquí y no en `aplicar_delta`, que se repite al cargar)
     let turnos = macros::vigilar_turnos(est).then(|| macros::turnos(est));
+    // Si puede cambiar lo que ven las fichas de los jugadores (mazmorras): se recalcula y se registra lo que descubren
+    let vision = crate::tablero_general::vision::afecta(&delta);
 
     match est.registrar(almacen, delta) {
         Ok(()) => {
@@ -87,6 +89,12 @@ pub(crate) fn registrar(est: &mut EstadoPartida, almacen: &Almacen, delta: Delta
             }
             if let Some(turnos) = turnos {
                 macros::tras_cambio_de_turno(est, almacen, &turnos);
+            }
+            if vision {
+                crate::tablero_general::vision::recalcular_todo(est);
+                for (id_mapa, cambios) in crate::tablero_general::vision::descubierto(est) {
+                    registrar(est, almacen, DeltaPartida::MazmorraCambiada { id_mapa, cambios });
+                }
             }
         }
         Err(e) => eprintln!("[partida] {e}"),
@@ -1278,6 +1286,36 @@ pub fn alternar_puerta_en(id_mapa: u16, borde: Borde, state: &AppState) -> Resul
     est.mapas.iter().find(|m| m.id == id_mapa).cloned().ok_or_else(|| "Ese mapa no existe".into())
 }
 
+/// Un jugador que no existe y no tiene fichas: «Vista jugador» del host mira como él (lo común a todos los jugadores).
+/// Nunca se registra (los ids de jugador van de 1 a `MAX_JUGADORES`).
+pub const ID_ESPECTADOR: crate::tablero_general::modelos::IdJugador = u16::MAX;
+
+/// Lo que ven los jugadores, para «Vista jugador» del host: los mapas compartidos (con la mazmorra como la ven: niebla,
+/// explorado…), las zonas que los tienen y qué instancias tienen a la vista.
+#[derive(serde::Serialize, Debug)]
+pub struct VistaJugadores {
+    pub zonas: Vec<u16>,
+    pub mapas: Vec<Mapa>,
+    pub instancias: Vec<u16>,
+}
+
+/// Solo lee (host): ver `VistaJugadores`.
+#[tauri::command]
+pub fn obtener_vista_jugadores(state: State<'_, AppState>) -> VistaJugadores {
+    vista_jugadores_en(&state.lock())
+}
+
+pub fn vista_jugadores_en(est: &EstadoPartida) -> VistaJugadores {
+    use crate::tablero_general::visibilidad;
+    let mapas = visibilidad::mapas_con_niebla(ID_ESPECTADOR, est);
+    let compartidos: Vec<u16> = mapas.iter().map(|m| m.id).collect();
+    VistaJugadores {
+        zonas: visibilidad::zonas_para(ID_ESPECTADOR, &est.zonas, &est.mapas).iter().map(|z| z.id).collect(),
+        instancias: visibilidad::instancias_a_la_vista(ID_ESPECTADOR, est, &compartidos).iter().map(|i| i.id_instancia).collect(),
+        mapas,
+    }
+}
+
 /// Ids de los mapas que ven los jugadores.
 pub fn mapas_compartidos(est: &EstadoPartida) -> Vec<u16> {
     est.mapas.iter().filter(|m| m.compartido).map(|m| m.id).collect()
@@ -1308,6 +1346,14 @@ pub fn avisar_tablero(aviso: AvisoTablero, state: State<'_, AppState>) -> Result
         // Mover una instancia OCULTA no debe enseñar su camino a los jugadores
         if let AvisoTablero::Arrastre { piezas, .. } = &mut aviso {
             piezas.retain(|p| !est.instancias_activas.iter().any(|i| i.id_instancia == p.id_instancia && i.oculto));
+            // Ni el de una que los jugadores no tienen a la vista (niebla de una mazmorra, oscuridad)
+            piezas.retain(|p| {
+                est.instancias_activas.iter().find(|i| i.id_instancia == p.id_instancia).is_none_or(|i| {
+                    let mapa = i.id_mapa.and_then(|m| est.mapas.iter().find(|x| x.id == m));
+                    let v = mapa.and_then(|m| crate::tablero_general::vision::de_mapa(&est, m));
+                    crate::tablero_general::vision::instancia_a_la_vista(i, v.as_ref())
+                })
+            });
             if piezas.is_empty() {
                 return Ok(());
             }
@@ -2045,6 +2091,48 @@ mod tests_partidas {
             e.aplicar_delta(&d);
             assert_eq!(e.instancias_activas.last().unwrap().id_instancia, i);
         }
+    }
+
+    #[test]
+    fn las_fichas_de_jugadores_exploran_la_mazmorra_y_las_del_host_no() {
+        use crate::tablero_general::instancias::Destino;
+        use crate::tablero_general::mazmorra::{self, Borde, EdicionMazmorra, EstiloMuro, Tramo};
+        let state = estado_en_a("explorar");
+        ficha_con_instancias(&state);
+        // Mapa 1 (20×20) con dos habitaciones de suelo separadas por una pared en x = 5
+        let mapa = Mapa {
+            id: 1, id_zona: 1, nombre: "1".into(), url_imagen_fondo: None, ancho: 1000, alto: 1000, rejilla: 50,
+            color_opacidad: vec![255, 255, 255, 76], grosor: 1, orden: 0, compartido: true, batalla: None, mazmorra: None,
+        };
+        procesar_delta(&state, DeltaPartida::MapaCreado(zona(1), mapa));
+        let muro = EstiloMuro { color: [0, 0, 0, 255], grosor: 3 };
+        let suelo: Vec<Tramo> = (0..4).map(|y| Tramo { y, x0: 0, x1: 9, v: 1 }).collect();
+        editar_mazmorra_en(1, &EdicionMazmorra::Suelo { casillas: suelo, color: Some([90, 90, 90, 255]), muro }, &state).unwrap();
+        let pared: Vec<Borde> = (0..4).map(|y| Borde { x: 5, y, vertical: true }).collect();
+        editar_mazmorra_en(1, &EdicionMazmorra::Muros { bordes: pared, estilo: Some(muro) }, &state).unwrap();
+        let explorado = |s: &AppState| mazmorra::contar(&s.lock().mapas[0].mazmorra.as_ref().unwrap().explorado);
+        // La instancia 1 es de una ficha del host: ponerla no explora nada
+        mover_instancia_en(1, Some(Destino { id_mapa: 1, casilla: Some(Casilla { x: 1, y: 1 }) }), &state).unwrap();
+        assert_eq!(explorado(&state), 0);
+        // La ficha 2 pasa a ser del jugador 1 (su instancia es la 3): explora la habitación de la izquierda
+        {
+            let mut e = state.lock();
+            e.jugadores.push(crate::tablero_general::modelos::Jugador { id: 1, nombre: "Ana".into() });
+            let mut f = e.banco_entidades.iter().find(|f| f.id == 2).unwrap().clone();
+            f.propietarios = vec![1];
+            drop(e);
+            modificar_entidad_en(f, &state).unwrap();
+        }
+        mover_instancia_en(3, Some(Destino { id_mapa: 1, casilla: Some(Casilla { x: 2, y: 2 }) }), &state).unwrap();
+        assert_eq!(explorado(&state), 20, "la habitación de la izquierda, no la otra");
+        // Lo explorado se queda aunque la ficha se vaya; «Olvidar lo explorado» lo vacía salvo lo que ve ahora
+        editar_mazmorra_en(1, &EdicionMazmorra::OlvidarExplorado, &state).unwrap();
+        assert_eq!(explorado(&state), 20, "lo vuelve a descubrir al momento: lo está viendo");
+        // Un jugador no recibe la otra habitación ni la instancia del host que está fuera de su vista
+        mover_instancia_en(1, Some(Destino { id_mapa: 1, casilla: Some(Casilla { x: 8, y: 1 }) }), &state).unwrap();
+        let v = vista_jugadores_en(&state.lock());
+        assert!(!v.instancias.contains(&1) && v.instancias.contains(&3));
+        assert_eq!(mazmorra::contar(&v.mapas[0].mazmorra.as_ref().unwrap().suelo), 20);
     }
 
     #[test]

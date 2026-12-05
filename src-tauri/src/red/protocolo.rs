@@ -41,7 +41,9 @@ use crate::tablero_general::tablero::AvisoTablero;
 /// 18: macros (`macros` y `asociaciones_macro` en la vista y sus acciones), tiradas privadas de un jugador (las ve él y el host) y la
 ///     huella del conjunto de parámetros (`huella_conjunto` en la vista).
 /// 19: imágenes adjuntas a una ficha (la acción `adjuntar_imagen`; el jugador pide por la conexión las de `archivos/entidad_<id>/`).
-pub const VERSION_PROTOCOLO: u32 = 19;
+/// 20: mazmorras (fase 2): el mapa trae la mazmorra como la ven los jugadores (niebla, explorado, `visible`, `niebla`), las instancias
+///     ajenas que no tienen a la vista no llegan, y la acción `alternar_puerta`.
+pub const VERSION_PROTOCOLO: u32 = 20;
 
 /// Primer byte de un trozo binario: de una imagen que baja (host → jugador) o que sube (jugador → host).
 pub const TROZO_BAJADA: u8 = 1;

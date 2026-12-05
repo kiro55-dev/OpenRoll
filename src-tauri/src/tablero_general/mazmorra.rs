@@ -194,6 +194,14 @@ pub struct Mazmorra {
     /// Lo que no es mazmorra se ve negro, como si no existiera (dentro, el suelo con transparencia deja ver el fondo).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ocultar_fuera: bool,
+    /// SOLO en lo que recibe un jugador (derivado, nunca se guarda; ver `vision::vista_mazmorra`): las casillas que ven ahora
+    /// las fichas de los jugadores.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub visible: Capa,
+    /// SOLO en lo que recibe un jugador (derivado): el suelo aún sin descubrir, que se pinta negro. Vacío con `ocultar_fuera`
+    /// (ahí todo lo no recibido ya es negro, y así no se revela la silueta).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub niebla: Capa,
 }
 
 impl Default for Mazmorra {
@@ -207,6 +215,8 @@ impl Default for Mazmorra {
             muros: vec![],
             luces: vec![],
             ocultar_fuera: false,
+            visible: vec![],
+            niebla: vec![],
         }
     }
 }
@@ -258,6 +268,8 @@ pub enum EdicionMazmorra {
     MetrosCasilla(f32),
     /// Lo que no es mazmorra se ve negro (o vuelve a verse).
     OcultarFuera(bool),
+    /// Los jugadores olvidan lo explorado (vuelven a ver solo la zona inicial y lo que ven ahora).
+    OlvidarExplorado,
 }
 
 /// Los cambios ya resueltos de una edición: lo que va en el delta `MazmorraCambiada`.
@@ -279,6 +291,11 @@ pub struct CambiosMazmorra {
     pub inicial_poner: Capa,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inicial_quitar: Capa,
+    /// Lo que descubren las fichas de los jugadores (`vision`), o lo que se olvida.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub explorado_poner: Capa,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub explorado_quitar: Capa,
     /// Muros nuevos o que cambian (sustituyen al del mismo borde).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub muros_poner: Vec<Muro>,
@@ -313,6 +330,7 @@ pub fn aplicar(mapa: &mut Mapa, c: &CambiosMazmorra) {
     aplicar_capa(&mut m.suelo, &c.suelo_poner, &c.suelo_quitar);
     aplicar_capa(&mut m.oscuro, &c.oscuro_poner, &c.oscuro_quitar);
     aplicar_capa(&mut m.inicial, &c.inicial_poner, &c.inicial_quitar);
+    aplicar_capa(&mut m.explorado, &c.explorado_poner, &c.explorado_quitar);
     if !c.muros_poner.is_empty() || !c.muros_quitar.is_empty() {
         let fuera: HashSet<Borde> = c.muros_quitar.iter().copied().chain(c.muros_poner.iter().map(|w| w.borde)).collect();
         m.muros.retain(|w| !fuera.contains(&w.borde));
@@ -356,6 +374,7 @@ pub fn inverso(mapa: &Mapa, c: &CambiosMazmorra) -> CambiosMazmorra {
     (i.suelo_poner, i.suelo_quitar) = capa(&antes.suelo, &c.suelo_poner, &c.suelo_quitar);
     (i.oscuro_poner, i.oscuro_quitar) = capa(&antes.oscuro, &c.oscuro_poner, &c.oscuro_quitar);
     (i.inicial_poner, i.inicial_quitar) = capa(&antes.inicial, &c.inicial_poner, &c.inicial_quitar);
+    (i.explorado_poner, i.explorado_quitar) = capa(&antes.explorado, &c.explorado_poner, &c.explorado_quitar);
     let bordes: HashSet<Borde> = c.muros_quitar.iter().copied().chain(c.muros_poner.iter().map(|w| w.borde)).collect();
     for b in bordes {
         match antes.muros.iter().find(|w| w.borde == b) {
@@ -547,6 +566,10 @@ fn resolver_suelo(r: Rejilla, m: &Mazmorra, casillas: &[Tramo], color: Option<[u
     let inicial = densa(&m.inicial);
     let fuera: CapaDensa = quitar.keys().filter(|k| inicial.contains_key(k)).map(|&k| (k, 1)).collect();
     c.inicial_quitar = de_densa(&fuera);
+    // Lo explorado también es solo suelo
+    let explorado = densa(&m.explorado);
+    let fuera: CapaDensa = quitar.keys().filter(|k| explorado.contains_key(k)).map(|&k| (k, 1)).collect();
+    c.explorado_quitar = de_densa(&fuera);
 
     let muros: HashMap<Borde, &Muro> = m.muros.iter().map(|w| (w.borde, w)).collect();
     let es_suelo = |l: Option<(u16, u16)>| l.is_some_and(|(x, y)| nuevo.contains_key(&(y, x)));
@@ -728,6 +751,7 @@ pub fn resolver(mapa: &Mapa, edicion: &EdicionMazmorra) -> Result<CambiosMazmorr
                 c.ocultar_fuera = Some(*ocultar);
             }
         }
+        EdicionMazmorra::OlvidarExplorado => c.explorado_quitar = m.explorado.clone(),
     }
     // Los topes se miran sobre el resultado
     if !c.vacio() {

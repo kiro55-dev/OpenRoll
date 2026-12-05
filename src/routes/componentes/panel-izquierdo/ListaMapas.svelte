@@ -10,6 +10,7 @@
   import { conversionImagen } from "$lib/conversionImagen.svelte";
   import TextoConvirtiendo from "../comunes/TextoConvirtiendo.svelte";
   import { esJugador } from "$lib/modo";
+  import { vistaJugador } from "$lib/vistaJugador.svelte";
   import { ListaOrdenable } from "$lib/ordenable.svelte";
   import { esImagen, EXTENSIONES_IMAGEN } from "$lib/imagenes";
   import { alSoltarArchivos } from "$lib/soltarArchivos";
@@ -36,7 +37,8 @@
     soloClic: esJugador // el jugador solo abre los mapas que le comparten
   });
 
-  $effect(() => lista.sincronizar(partida.mapas));
+  // En «Vista jugador» (host), solo los compartidos, como los ve un jugador
+  $effect(() => lista.sincronizar(vistaJugador.activa ? partida.mapas.filter((m) => m.compartido) : partida.mapas));
 
   // Genera las miniaturas que falten cada vez que cambia la lista de mapas
   $effect(() => {
@@ -127,7 +129,7 @@
           <!-- Contenedor de imagen blindado para no interceptar clics/arrastres -->
           {#if conversionImagen.enCurso(m.id, !!miniaturas.de(m.url_imagen_fondo))}
             <div class="contenedor-low"><span class="convirtiendo"><TextoConvirtiendo /></span></div>
-          {:else if !esJugador && m.mazmorra}
+          {:else if !esJugador && !vistaJugador.activa && m.mazmorra}
             <!-- Con mazmorra (solo el host): se dibuja encima de la miniatura, o en su lugar si no hay imagen -->
             <div class="contenedor-low">
               <MiniaturaMapa mapa={m} imagen={miniaturas.de(m.url_imagen_fondo)} />
@@ -188,7 +190,7 @@
 <ArrastreFlotante {lista}>
   {#if lista.item}
     <div class="tarjeta-mapa clon seleccionado">
-      {#if !esJugador && lista.item.mazmorra}
+      {#if !esJugador && !vistaJugador.activa && lista.item.mazmorra}
         <div class="contenedor-low">
           <MiniaturaMapa mapa={lista.item} imagen={miniaturas.de(lista.item.url_imagen_fondo)} />
         </div>

@@ -20,6 +20,7 @@ import { tiradas } from "$lib/tiradas.svelte";
 import { grupoParaEnter, ordenarPorGrupos, tieneElTurno } from "$lib/batalla";
 import type { PlantillaLeida } from "$lib/plantillaFicha";
 import type { Borde, EdicionMazmorra, Mazmorra } from "$lib/mazmorra";
+import { vistaJugador } from "$lib/vistaJugador.svelte";
 
 export interface Zona {
   id: number;
@@ -505,8 +506,10 @@ class Partida {
    *  es obligatorio (el botón se bloquea) y las sin colocar caen en «No participa» o en su grupo. A un jugador solo le llega lo que puede ver, así que el filtro es el mismo. */
   instanciasVisibles = $derived.by(() => {
     const batalla = this.mapaActual?.batalla;
-    if (!ajustesVista.soloMapaActual && !batalla) return this.instanciasOrdenadas;
-    const delMapa = this.instanciasOrdenadas.filter((i) => estaEnMapaOSinColocar(i, this.mapaActual?.id));
+    // En «Vista jugador» (host) solo las que tienen a la vista los jugadores
+    const base = vistaJugador.activa ? this.instanciasOrdenadas.filter((i) => vistaJugador.instancias.has(i.id_instancia)) : this.instanciasOrdenadas;
+    if (!ajustesVista.soloMapaActual && !batalla) return base;
+    const delMapa = base.filter((i) => estaEnMapaOSinColocar(i, this.mapaActual?.id));
     // En batalla, en el orden de las cajas (grupo a grupo): así las posiciones de la lista que se reordena coinciden con lo que se ve
     return batalla ? ordenarPorGrupos(delMapa, batalla) : delMapa;
   });
@@ -755,6 +758,7 @@ class Partida {
     this.mapas = await invoke<Mapa[]>("obtener_mapas_zona", { zonaId: this.zonaId });
     const ordenados = this.mapasOrdenados;
     this.#abrirMapa(ordenados.find((m) => m.id === quiero) ?? ordenados[0] ?? null);
+    void vistaJugador.refrescar();
   }
 
   // ------------------------------------------------------------------
@@ -1029,6 +1033,8 @@ class Partida {
     ]);
     this.banco = banco;
     this.instancias = instancias;
+    // En «Vista jugador» la niebla y lo que ven los jugadores cambian con las fichas
+    void vistaJugador.refrescar();
     // Una instancia que llega, sale o se oculta cambia la batalla (la sanea Rust): se vuelve a leer si hay alguna
     if (!esJugador && this.mapas.some((m) => m.batalla)) await this.recargarBatallas();
     // Las seleccionadas que ya no existen (borradas, o se fue su zona) dejan de estarlo
@@ -1696,6 +1702,7 @@ class Partida {
     const i = this.mapas.findIndex((m) => m.id === mapa.id);
     if (i !== -1) this.mapas[i] = mapa;
     if (this.mapaActual?.id === mapa.id) this.mapaActual = mapa;
+    void vistaJugador.refrescar();
   }
 
   // ------------------------------------------------------------------
@@ -1732,8 +1739,13 @@ class Partida {
   /** Abre o cierra la puerta de ese borde del mapa abierto (toda la puerta). */
   async alternarPuerta(borde: Borde): Promise<void> {
     const id = this.mapaActual?.id;
-    if (id == null || esJugador) return;
+    if (id == null) return;
     try {
+      if (esJugador) {
+        // Se lo pide al host (solo una puerta que vea con sus fichas); el mapa nuevo llega con los cambios de su vista
+        await invoke("alternar_puerta", { idMapa: id, borde });
+        return;
+      }
       this.#ponerMapa(await invoke<Mapa>("alternar_puerta", { idMapa: id, borde }));
     } catch (e) {
       this.avisar(String(e));

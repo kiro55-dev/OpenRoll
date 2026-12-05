@@ -15,6 +15,15 @@
   import { macros } from "$lib/macros.svelte";
   import { sala } from "$lib/sala.svelte";
   import { esJugador } from "$lib/modo";
+  import { vistaJugador } from "$lib/vistaJugador.svelte";
+  import { modoCreador } from "$lib/modoCreador.svelte";
+  import { ayuda } from "$lib/ajustesVista.svelte";
+
+  /** «Vista jugador»: el tablero y las listas como los ve un jugador. El modo creador se apaga (no se edita a ciegas). */
+  function alternarVistaJugador() {
+    modoCreador.apagar();
+    void vistaJugador.alternar();
+  }
 
   let parametrosAbierto = $state(false);
   let partidasAbierto = $state(false);
@@ -82,6 +91,16 @@
 
   <div class="pie">
     <BotonAjustes {opciones} />
+    {#if !esJugador}
+      <button
+        type="button"
+        class="btn-vista-jugador"
+        class:activa={vistaJugador.activa}
+        aria-pressed={vistaJugador.activa}
+        title={ayuda("Ver el tablero como un jugador: solo los mapas compartidos, la niebla y la oscuridad de las mazmorras y sin las fichas que los jugadores no ven. Sigues pudiendo hacer de todo")}
+        onclick={alternarVistaJugador}>👁 Vista jugador</button
+      >
+    {/if}
   </div>
 </aside>
 
@@ -122,5 +141,10 @@
   .bloque-arriba { height: 44%; display: flex; gap: 4px; border-bottom: 1px solid #27272a; padding-bottom: 4px; }
   .subseccion { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
   .bloque-abajo { flex: 1; display: flex; flex-direction: column; overflow: hidden; gap: 5px; }
-  .pie { display: flex; justify-content: flex-start; border-top: 1px solid #27272a; padding-top: 4px; }
+  .pie { display: flex; justify-content: flex-start; align-items: center; gap: 6px; border-top: 1px solid #27272a; padding-top: 4px; }
+  .btn-vista-jugador {
+    background: none; border: 1px solid transparent; color: #a1a1aa; cursor: pointer; font-size: 12px; padding: 2px 8px; border-radius: 4px;
+  }
+  .btn-vista-jugador:hover { color: white; background: #27272a; }
+  .btn-vista-jugador.activa { color: #e0f2fe; background: #1e3a5f; border-color: #38bdf8; }
 </style>

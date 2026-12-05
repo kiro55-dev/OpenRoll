@@ -102,6 +102,7 @@ export const PETICIONES = new Set([
   "rotar_instancia",
   "pasar_turno",
   "espejar_instancia",
+  "alternar_puerta",
   "borrar_instancia",
   "modificar_valor_actual",
   "poner_paso_valor",

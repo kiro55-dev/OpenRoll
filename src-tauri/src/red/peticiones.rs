@@ -106,6 +106,8 @@ pub enum Peticion {
     /// Pasa el turno de un grupo de la batalla de un mapa: solo quien controla la ficha que lo tiene.
     PasarTurno { id_mapa: u16, id_grupo: u16 },
     EspejarInstancia { id_instancia: u16 },
+    /// Abre o cierra una puerta de una mazmorra: solo una que vea directamente con sus fichas.
+    AlternarPuerta { id_mapa: u16, borde: crate::tablero_general::mazmorra::Borde },
     BorrarInstancia { id_instancia: u16 },
     ModificarValorActual { id_instancia: u16, id_definicion: u16, delta: i16 },
     /// Cuánto suman o restan sus botones − / + (solo de una ficha suya).
@@ -270,6 +272,7 @@ fn restriccion_permite(r: crate::tablero_general::jugadores::RestriccionJugadore
             | Peticion::MoverInstancias { .. }
             | Peticion::RotarInstancia { .. }
             | Peticion::EspejarInstancia { .. }
+            | Peticion::AlternarPuerta { .. }
             | Peticion::BorrarInstancia { .. }
             | Peticion::InstanciarEntidad { .. }
             | Peticion::InstanciarEntidades { .. }
@@ -356,6 +359,15 @@ pub fn permitida_con(est: &EstadoPartida, jugador: IdJugador, p: &Peticion, subi
         Peticion::MoverInstancia { id_instancia, destino } => {
             instancia_suya(est, jugador, *id_instancia)?;
             destino_ok(est, destino)
+        }
+        Peticion::AlternarPuerta { id_mapa, borde } => {
+            mapa_compartido(est, *id_mapa)?;
+            let mapa = est.mapas.iter().find(|m| m.id == *id_mapa).ok_or("Ese mapa no existe")?;
+            if crate::tablero_general::vision::ve_puerta(mapa, &est.instancias_activas, jugador, *borde) {
+                Ok(())
+            } else {
+                Err("Solo puedes abrir una puerta que veas con tus fichas".into())
+            }
         }
         Peticion::MoverInstancias { ids, id_mapa, .. } => {
             grupo_ok(ids.len())?;
@@ -574,7 +586,7 @@ pub fn ejecutar_en(state: &AppState, red: &Red, jugador: IdJugador, p: Peticion)
         serde_json::json!({ "macros": true, "tiradas": true, "entidades": true })
     } else if matches!(p, Peticion::TirarDado { .. }) {
         serde_json::json!({ "tiradas": true })
-    } else if matches!(p, Peticion::PasarTurno { .. }) {
+    } else if matches!(p, Peticion::PasarTurno { .. } | Peticion::AlternarPuerta { .. }) {
         serde_json::json!({ "mapas": true })
     } else {
         serde_json::json!({ "entidades": true })
@@ -598,6 +610,8 @@ pub fn ejecutar_en(state: &AppState, red: &Red, jugador: IdJugador, p: Peticion)
         Peticion::RotarInstancia { id_instancia } => json(partida::rotar_instancia_en(id_instancia, state)?),
         Peticion::PasarTurno { id_mapa, id_grupo } => json(crate::tablero_general::batalla::pasar_turno_en(state, jugador, id_mapa, id_grupo)?),
         Peticion::EspejarInstancia { id_instancia } => json(partida::espejar_instancia_en(id_instancia, state)?),
+        // El mapa que devuelve lleva la mazmorra entera: al jugador no se le contesta con él (le llega filtrado con sus cambios)
+        Peticion::AlternarPuerta { id_mapa, borde } => json(partida::alternar_puerta_en(id_mapa, borde, state).map(|_| ())?),
         Peticion::BorrarInstancia { id_instancia } => json(partida::borrar_instancia_en(id_instancia, state)?),
         Peticion::ModificarValorActual { id_instancia, id_definicion, delta } => {
             json(partida::modificar_valor_actual_en(id_instancia, id_definicion, delta, state)?)
@@ -921,6 +935,28 @@ mod tests {
         assert!(ok(&e, 2, json!({ "cmd": "tirar_dado", "comando": "2d20adv + 3" })).is_ok());
         // `limpiar_chat` no está en la lista blanca; y `clean` como tirada lo rechaza `tirar_dado_de`
         assert!(decodificar(json!({ "cmd": "limpiar_chat", "comando": "clean" })).is_err());
+    }
+
+    #[test]
+    fn un_jugador_solo_abre_las_puertas_que_ve() {
+        use crate::tablero_general::mazmorra::{Borde, Mazmorra, Muro};
+        let muro = |x: u16, y: u16, puerta: Option<bool>| Muro {
+            borde: Borde { x, y, vertical: true }, color: [0, 0, 0, 255], grosor: 3, automatico: false, puerta,
+        };
+        let mut e = estado();
+        // Las fichas están en (1, 1). Pared en x = 3 con una puerta en la fila 1, y otra pared en x = 6 con puerta en la fila 1
+        let muros = (0..20)
+            .map(|y| muro(3, y, (y == 1).then_some(false)))
+            .chain((0..20).map(|y| muro(6, y, (y == 1).then_some(false))))
+            .collect();
+        e.mapas[0].mazmorra = Some(Mazmorra { muros, ..Default::default() });
+        let puerta = |x: u16| json!({ "cmd": "alternar_puerta", "idMapa": 1, "borde": { "x": x, "y": 1, "vertical": true } });
+        assert!(ok(&e, 1, puerta(3)).is_ok(), "la tiene delante");
+        assert!(ok(&e, 1, puerta(6)).is_err(), "detrás de la otra puerta cerrada");
+        assert!(ok(&e, ID_HOST, puerta(6)).is_ok(), "el host, cualquiera");
+        // Con «nada visual», tampoco
+        e.restriccion_jugadores = crate::tablero_general::jugadores::RestriccionJugadores::Visual;
+        assert!(ok(&e, 1, puerta(3)).is_err());
     }
 
     #[test]

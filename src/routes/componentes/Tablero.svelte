@@ -22,6 +22,7 @@
   import { apuntarArea } from '$lib/apuntarArea.svelte';
   import { modoCreador, puertaEn } from '$lib/modoCreador.svelte';
   import { dibujarMazmorra } from '$lib/dibujoMazmorra';
+  import { vistaJugador, comoJugador } from '$lib/vistaJugador.svelte';
   import { dibujarZona } from '$lib/fichasTablero';
   import { extremosArea } from '$lib/tablero';
   import { ajustesVista } from '$lib/ajustesVista.svelte';
@@ -111,7 +112,17 @@
   let recuadro = $state.raw(null);
 
   // Instancias colocadas en el mapa abierto (en orden de dibujo: la última, encima)
-  const fichas = $derived(fichasDelMapa(partida.instanciasOrdenadas, typeof mapa?.id === 'number' ? mapa.id : null));
+  // «Vista jugador» (host): el mapa como lo ven los jugadores (`undefined` si no lo ven) y solo las fichas que tienen a la vista
+  const mapaDeJugadores = $derived(vistaJugador.activa ? vistaJugador.mapa(mapa?.id) : undefined);
+  const noLoVenLosJugadores = $derived(vistaJugador.activa && typeof mapa?.id === 'number' && !mapaDeJugadores);
+  const fichas = $derived(
+    noLoVenLosJugadores
+      ? []
+      : fichasDelMapa(
+          vistaJugador.activa ? partida.instanciasOrdenadas.filter((i) => vistaJugador.instancias.has(i.id_instancia)) : partida.instanciasOrdenadas,
+          typeof mapa?.id === 'number' ? mapa.id : null
+        )
+  );
 
   /** @param {import("$lib/partida.svelte").Instancia} i */
   const casillaDe = (i) => (typeof i.coordenadas === 'object' ? i.coordenadas.Casilla : null);
@@ -412,7 +423,8 @@
     }
     if (pulsacionIzquierda && e.button === 0) {
       // Un clic en una puerta (el host, en el modo normal) la abre o la cierra; en otro sitio quita el foco
-      const puerta = esJugador ? null : puertaEn(mapa?.mazmorra, casillas, puntoDelMapa(e));
+      // (un jugador solo recibe las puertas que tiene a la vista; el host vuelve a comprobar que la ve con sus fichas)
+      const puerta = partida.puedeAccionVisual ? puertaEn(mapa?.mazmorra, casillas, puntoDelMapa(e)) : null;
       if (puerta) void partida.alternarPuerta(puerta);
       else partida.seleccionarInstancia(null);
     }
@@ -720,7 +732,10 @@
   // lo que se está pintando. Va entre el fondo y la rejilla.
   let mazmorraPendiente = true;
   // En el modo creador, mientras se arrastra un control de estilo, se dibuja su vista previa
-  const mazmorraVista = $derived(modoCreador.activo && !esJugador ? (modoCreador.vistaPrevia ?? mapa?.mazmorra) : mapa?.mazmorra);
+  // En «Vista jugador», la de los jugadores (con su niebla)
+  const mazmorraVista = $derived(
+    vistaJugador.activa ? mapaDeJugadores?.mazmorra : modoCreador.activo && !esJugador ? (modoCreador.vistaPrevia ?? mapa?.mazmorra) : mapa?.mazmorra
+  );
   $effect(() => {
     void [mazmorraVista, modoCreador.activo, modoCreador.version, modoCreador.seleccion, cam, ancho, alto, dpr, casillas];
     void Object.values(modoCreador.ver);
@@ -731,9 +746,10 @@
   function pintarMazmorra() {
     const ctx = prepararCanvas(canvasMazmorra, ancho, alto, dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0); // en px de pantalla
-    const creador = modoCreador.activo && !esJugador;
+    const creador = modoCreador.activo && !esJugador && !vistaJugador.activa;
     dibujarMazmorra(ctx, cam, casillas, mazmorraVista, {
       creador,
+      jugador: comoJugador(),
       ver: modoCreador.ver,
       seleccion: creador ? modoCreador.seleccion : null,
       trazo: creador ? modoCreador.vistaTrazo() : null
@@ -1143,10 +1159,20 @@
     <div class="sin-mapa">{esJugador ? 'Espere a que el host haga público un mapa' : 'Crea un mapa'}</div>
   {:else if conversionImagen.convierte(mapa.id)}
     <div class="sin-mapa convirtiendo"><TextoConvirtiendo /></div>
+  {:else if noLoVenLosJugadores}
+    <div class="sin-mapa tapa">Los jugadores no ven este mapa</div>
+  {/if}
+  {#if vistaJugador.activa}
+    <div class="rotulo-vista-jugador">VISTA JUGADOR</div>
   {/if}
 </div>
 
 <style>
+  .rotulo-vista-jugador {
+    position: absolute; top: 8px; left: 50%; transform: translateX(-50%); pointer-events: none; z-index: 3;
+    background: rgba(30, 58, 95, 0.85); border: 1px solid #38bdf8; color: #e0f2fe; border-radius: 10px;
+    padding: 1px 10px; font-size: 11px; font-weight: 600; letter-spacing: 0.06em;
+  }
   .tablero {
     position: relative;
     width: 100%;
@@ -1167,6 +1193,7 @@
     position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
     color: #3f3f46; font-size: 28px; font-weight: 600; pointer-events: none; user-select: none;
   }
+  .sin-mapa.tapa { background: #18181b; color: #52525b; font-size: 22px; z-index: 2; }
   .tablero.arrastrando {
     cursor: grabbing;
   }

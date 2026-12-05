@@ -367,6 +367,11 @@ class ModoCreador {
     await partida.deshacerMazmorra();
   }
 
+  /** Los jugadores olvidan lo explorado del mapa abierto (Rust vuelve a descubrir al momento lo que ven ahora). */
+  async olvidarExplorado() {
+    await partida.editarMazmorra("OlvidarExplorado");
+  }
+
   async borrarSeleccion() {
     const partes = partesSeleccion(this.guardada, this.seleccion);
     this.vaciarSeleccion();

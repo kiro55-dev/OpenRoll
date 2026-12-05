@@ -11,8 +11,9 @@ import type { RestriccionJugadores, AsociacionMacro, DefinicionParametro, Defini
  *  15: parámetros visuales como fuente de una derivada (`parametros`/`parametros_opcionales`, `parametros_marcados`).
  *  16: modo batalla (`Mapa.batalla`, la acción `pasar_turno`) y la visión de las fichas (`Entidad.vision`).
  *  18: macros (`macros` y `asociaciones_macro` en la vista y sus acciones) y tiradas privadas de un jugador.
- *  19: imágenes adjuntas a una ficha (la acción `adjuntar_imagen`; las de `archivos/entidad_<id>/` se piden por la conexión). */
-export const VERSION_PROTOCOLO = 19;
+ *  19: imágenes adjuntas a una ficha (la acción `adjuntar_imagen`; las de `archivos/entidad_<id>/` se piden por la conexión).
+ *  20: mazmorras para los jugadores (niebla, explorado, `visible`/`niebla` en la mazmorra del mapa) y la acción `alternar_puerta`. */
+export const VERSION_PROTOCOLO = 20;
 
 export interface Jugador {
   id: number;

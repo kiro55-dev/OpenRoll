@@ -44,7 +44,7 @@ use tablero_general::partida::{
     obtener_dir_datos,
     obtener_historial_personal, obtener_historial_tiradas, obtener_instancias_activas,
     instanciar_entidad, instanciar_entidades, borrar_entidades, restaurar_papelera, cerrar_partida, mover_instancia, mover_instancias, asignar_instancias_a_mapa, borrar_instancia, modificar_valor_actual, rotar_instancia, espejar_instancia,
-    reordenar_instancias, compartir_mapa, abrir_mapa, editar_mazmorra, deshacer_mazmorra, alternar_puerta, poner_restriccion_jugadores, obtener_restriccion_jugadores,
+    reordenar_instancias, compartir_mapa, abrir_mapa, editar_mazmorra, deshacer_mazmorra, obtener_vista_jugadores, alternar_puerta, poner_restriccion_jugadores, obtener_restriccion_jugadores,
     obtener_mapas_zona, obtener_miniatura, guardar_miniatura_ficha, obtener_zonas, renombrar_archivo_adjunto,
 };
 
@@ -223,6 +223,7 @@ pub fn run() {
             abrir_mapa,
             editar_mazmorra,
             deshacer_mazmorra,
+            obtener_vista_jugadores,
             alternar_puerta,
             poner_restriccion_jugadores,
             obtener_restriccion_jugadores,

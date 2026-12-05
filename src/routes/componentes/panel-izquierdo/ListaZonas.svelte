@@ -5,6 +5,7 @@
   import { partida, type Zona } from "$lib/partida.svelte";
   import { ListaOrdenable } from "$lib/ordenable.svelte";
   import { esJugador } from "$lib/modo";
+  import { vistaJugador } from "$lib/vistaJugador.svelte";
   import MenuContextual from "../comunes/MenuContextual.svelte";
   import ArrastreFlotante from "../comunes/ArrastreFlotante.svelte";
 
@@ -20,7 +21,8 @@
     soloClic: esJugador // el jugador solo abre zonas: ni las reordena ni las renombra
   });
 
-  $effect(() => lista.sincronizar(partida.zonas));
+  // En «Vista jugador» (host), solo las zonas con algún mapa compartido
+  $effect(() => lista.sincronizar(vistaJugador.activa ? partida.zonas.filter((z) => vistaJugador.zonas.has(z.id)) : partida.zonas));
 
   function iniciarEdicion(z: Zona) {
     menu = null;

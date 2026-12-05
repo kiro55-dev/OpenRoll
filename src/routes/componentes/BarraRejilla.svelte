@@ -5,6 +5,7 @@
   import { partida, LIMITES_REJILLA } from "$lib/partida.svelte";
   import { CAPAS_VISIBLES, HERRAMIENTAS, modoCreador } from "$lib/modoCreador.svelte";
   import { rejillaAdmiteMazmorra } from "$lib/mazmorra";
+  import { vistaJugador } from "$lib/vistaJugador.svelte";
   import { rejillaDe } from "$lib/tablero";
 
   // Un mapa con demasiadas casillas no admite mazmorra (Rust lo rechazaría): se avisa en vez de dejar pintar
@@ -87,7 +88,7 @@
     class:activo={modoCreador.activo}
     title={ayuda(modoCreador.activo ? "Volver al modo normal" : "Modo creador: dibujar una mazmorra sobre la rejilla (suelo, muros, puertas, oscuridad, luces)")}
     aria-pressed={modoCreador.activo}
-    disabled={!partida.mapaActual}
+    disabled={!partida.mapaActual || vistaJugador.activa}
     onclick={() => modoCreador.alternar()}>✏️</button
   >
 

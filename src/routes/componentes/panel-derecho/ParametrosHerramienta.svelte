@@ -15,6 +15,7 @@
   const hayElegido = $derived(haySeleccion(seleccion));
   const mazmorra = $derived(partida.mapaActual?.mazmorra ?? null);
   const metros = $derived(mazmorra?.metros_casilla ?? METROS_CASILLA_DEFECTO);
+  const explorado = $derived((mazmorra?.explorado ?? []).reduce((n, [, x0, x1]) => n + Math.max(0, x1 - x0 + 1), 0));
   const sinControles = $derived(!controles.ver.color && !controles.ver.opacidad && !controles.ver.grosor && !controles.ver.radio);
 
   const valorDe = (e: Event) => (e.currentTarget as HTMLInputElement).value;
@@ -137,6 +138,15 @@
       <input type="checkbox" checked={mazmorra?.ocultar_fuera ?? false} onchange={(e) => modoCreador.cambiarOcultarFuera((e.currentTarget as HTMLInputElement).checked)} />
       Fuera de la mazmorra, negro
     </label>
+    <div class="fila-explorado">
+      <span class="pista">Explorado: {explorado} casillas</span>
+      <button
+        class="olvidar"
+        disabled={explorado === 0}
+        title={ayuda("Los jugadores vuelven a ver solo la zona inicial y lo que ven ahora sus fichas (Ctrl+Z lo deshace)")}
+        onclick={() => modoCreador.olvidarExplorado()}>Olvidar lo explorado</button
+      >
+    </div>
   </div>
 </div>
 
@@ -172,4 +182,9 @@
   .borrar:hover { background: #5b2323; }
   .apartado { margin-top: 4px; padding-top: 6px; border-top: 1px solid #27272a; font-size: 10px; font-weight: bold; color: #71717a; }
   .casilla { display: flex; align-items: center; gap: 5px; cursor: pointer; }
+  .fila-explorado { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .olvidar {
+    background: #27272a; color: #d4d4d8; border: 1px solid #3f3f46; border-radius: 4px; padding: 2px 8px; cursor: pointer; font-size: 11px;
+  }
+  .olvidar:disabled { opacity: 0.45; cursor: default; }
 </style>

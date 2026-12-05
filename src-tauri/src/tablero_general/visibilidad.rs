@@ -104,7 +104,8 @@ pub fn mapas_para(jugador: IdJugador, mapas: &[Mapa], instancias: &[Instancia]) 
         .filter(|m| m.compartido)
         .map(|m| {
             let mut m = m.clone();
-            // La mazmorra entera nunca sale: el jugador no sabe su forma de antemano (solo lo que ven sus fichas)
+            // La mazmorra entera nunca sale: el jugador no sabe su forma de antemano (solo lo que ven sus fichas; la pone
+            // filtrada `mapas_con_niebla`)
             m.mazmorra = None;
             // Una oculta puede estar en un grupo de la batalla (la mete el host), pero a los jugadores no les llega nada de ella
             if let Some(b) = m.batalla.as_mut() {
@@ -144,9 +145,47 @@ pub fn recurso_visible_para(jugador: IdJugador, est: &EstadoPartida, ruta: &str)
     let compartidos: Vec<u16> = est.mapas.iter().filter(|m| m.compartido).map(|m| m.id).collect();
     est.mapas.iter().any(|m| m.compartido && m.url_imagen_fondo.as_deref() == Some(ruta))
         || est.banco_entidades.iter().any(|e| es_propietario(jugador, e) && usa(e, true))
-        || instancias_para(jugador, &est.instancias_activas, &compartidos, &est.definiciones_parametros)
+        || instancias_a_la_vista(jugador, est, &compartidos)
             .iter()
             .any(|i| usa(&i.base, true))
+}
+
+/// Como `instancias_para`, y además sin las instancias ajenas que los jugadores no tienen a la vista en un mapa con
+/// mazmorra (ver `vision::instancia_a_la_vista`: en la mazmorra, lo que no ven sus fichas; fuera, lo oscuro que nadie
+/// observa). Las propias siempre.
+pub fn instancias_a_la_vista(jugador: IdJugador, est: &EstadoPartida, compartidos: &[u16]) -> Vec<Instancia> {
+    let mut lista = instancias_para(jugador, &est.instancias_activas, compartidos, &est.definiciones_parametros);
+    if jugador == ID_HOST {
+        return lista;
+    }
+    let visiones: std::collections::HashMap<u16, crate::tablero_general::vision::VisionMapa> = est
+        .mapas
+        .iter()
+        .filter(|m| compartidos.contains(&m.id))
+        .filter_map(|m| crate::tablero_general::vision::de_mapa(est, m).map(|v| (m.id, v)))
+        .collect();
+    lista.retain(|i| {
+        es_propietario(jugador, &i.base)
+            || crate::tablero_general::vision::instancia_a_la_vista(i, i.id_mapa.and_then(|m| visiones.get(&m)))
+    });
+    lista
+}
+
+/// Como `mapas_para`, con la mazmorra de cada mapa tal como la ven los jugadores (`vision::vista_mazmorra`: lo descubierto,
+/// lo que se ve ahora y la niebla) en vez de quitarla.
+pub fn mapas_con_niebla(jugador: IdJugador, est: &EstadoPartida) -> Vec<Mapa> {
+    let mut mapas = mapas_para(jugador, &est.mapas, &est.instancias_activas);
+    if jugador == ID_HOST {
+        return mapas;
+    }
+    for m in mapas.iter_mut() {
+        let Some(original) = est.mapas.iter().find(|o| o.id == m.id) else { continue };
+        m.mazmorra = match (&original.mazmorra, crate::tablero_general::vision::de_mapa(est, original)) {
+            (Some(maz), Some(v)) => Some(crate::tablero_general::vision::vista_mazmorra(maz, &v)),
+            _ => None,
+        };
+    }
+    mapas
 }
 
 /// Las fichas del banco que recibe `jugador`: el host todas; un jugador solo las suyas, enteras. Las de los

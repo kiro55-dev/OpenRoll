@@ -116,10 +116,10 @@ impl Cambios {
 
 /// La vista de `jugador` con la partida tal como está.
 pub fn vista_para(jugador: IdJugador, est: &EstadoPartida) -> VistaJugador {
-    let mapas = visibilidad::mapas_para(jugador, &est.mapas, &est.instancias_activas);
+    let mapas = visibilidad::mapas_con_niebla(jugador, est);
     let zonas = visibilidad::zonas_para(jugador, &est.zonas, &est.mapas);
     let compartidos: Vec<u16> = mapas.iter().map(|m| m.id).collect();
-    let instancias = visibilidad::instancias_para(jugador, &est.instancias_activas, &compartidos, &est.definiciones_parametros);
+    let instancias = visibilidad::instancias_a_la_vista(jugador, est, &compartidos);
     let entidades = visibilidad::entidades_para(jugador, &est.banco_entidades);
     let usadas: Vec<u16> = instancias
         .iter()

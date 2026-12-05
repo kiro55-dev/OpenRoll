@@ -240,6 +240,10 @@ pub struct EstadoPartida {
     /// Lo que deshace cada edición de mazmorra hecha en esta sesión (mapa, cambios inversos), la última al final. Efímero: Ctrl+Z en el modo creador.
     #[serde(skip)]
     pub deshacer_mazmorra: Vec<(u16, crate::tablero_general::mazmorra::CambiosMazmorra)>,
+    /// Lo que ven ahora las fichas de los jugadores en cada mapa con mazmorra (ver vision.rs). Efímero: se calcula al cargar
+    /// y tras cada cambio que la afecte (`partida::registrar`).
+    #[serde(skip)]
+    pub vision: std::collections::HashMap<u16, crate::tablero_general::vision::VisionMapa>,
 }
 
 /// El mapa que el host tiene abierto y el último COMPARTIDO que abrió: el jugador sigue al host, pero si este entra
@@ -319,6 +323,7 @@ impl Default for EstadoPartida {
             restriccion_jugadores: Default::default(),
             macros_en_curso: false,
             deshacer_mazmorra: Vec::new(),
+            vision: Default::default(),
         }
     }
 }
@@ -879,6 +884,8 @@ pub fn cargar(almacen: &Almacen) -> Result<(EstadoPartida, InformeCarga), String
     // significado, y se queda guardado en la siguiente compactación.
     estado.ajustar_a_definiciones();
 
+    // La visión de los jugadores no se guarda: se calcula al cargar
+    crate::tablero_general::vision::recalcular_todo(&mut estado);
     Ok((estado, informe))
 }
 
