@@ -428,7 +428,7 @@
   class="ventana-flotante"
   style:left="{pos.x}px"
   style:top="{pos.y}px"
-  use:redimensionable={{ pos }}
+  use:redimensionable={{ pos, id: "ficha" }}
   role="dialog"
   aria-label="Ficha"
   data-ventana-ficha
@@ -456,11 +456,12 @@
     <!-- Lo que se escribe está en el editor, no en la pestaña: cambiar de pestaña no pierde nada -->
     <div class="seccion" class:de-archivos={editor.seccion === "archivos"}>
       {#if editor.seccion === "ficha"}
-        <!-- Todo en una: foto y datos, los archivos adjuntos y las variables (como la plantilla) -->
+        <!-- Todo en una: foto y datos, los archivos adjuntos y las variables (como la plantilla). Sin ninguna variable definida solo
+             salen la foto y los datos: los archivos están en su pestaña «Archivos» -->
         <h3 class="titulo-seccion">Parámetros visuales</h3>
         {@render datos()}
-        <AdjuntosFicha {editor} />
         {#if editor.variables.length > 0}
+          <AdjuntosFicha {editor} />
           <h3 class="titulo-seccion">Variables</h3>
           {@render variables(true)}
         {/if}

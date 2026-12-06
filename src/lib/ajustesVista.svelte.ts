@@ -5,6 +5,7 @@
 
 import { esJugador } from "$lib/modo";
 import { colorAleatorio, esColor, limitarColor, type ColorMarca } from "$lib/colorMarca";
+import { guardarEscalaChat, leerTamanos, limitarEscala } from "$lib/tamanosGuardados";
 
 const CLAVE = "openroll.ajustesVista";
 
@@ -45,6 +46,23 @@ class AjustesVista {
    * hacer clic en el campo (tener el foco), así hacer scroll por la ventana no cambia ningún valor sin querer. Preferencia de este equipo.
    */
   ruedaSinFoco = $state(leer().ruedaSinFoco ?? false);
+
+  /** El tamaño del texto del chat de dados (1 = el de serie), que se cambia con Ctrl + rueda sobre el chat. Se guarda con los demás tamaños. */
+  escalaChat = $state(leerTamanos().chat ?? 1);
+
+  /** Cambia la escala del chat en `pasos` décimas (positivo agranda). */
+  cambiarEscalaChat(pasos: number) {
+    this.#ponerEscalaChat(this.escalaChat + pasos / 10);
+  }
+
+  restablecerEscalaChat() {
+    this.#ponerEscalaChat(1);
+  }
+
+  #ponerEscalaChat(v: number) {
+    this.escalaChat = limitarEscala(v);
+    guardarEscalaChat(this.escalaChat);
+  }
 
   constructor() {
     // Recién sorteado: que se quede el mismo la próxima vez

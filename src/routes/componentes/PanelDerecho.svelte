@@ -3,13 +3,16 @@
 <script>
   import { esJugador } from "$lib/modo";
   import { modoCreador } from "$lib/modoCreador.svelte";
+  import { panelesLaterales } from "$lib/panelesLaterales.svelte";
+  import DivisorPanel from "./comunes/DivisorPanel.svelte";
   import FichasActivas from "./panel-derecho/FichasActivas.svelte";
   import ParametrosFicha from "./panel-derecho/ParametrosFicha.svelte";
   import ParametrosHerramienta from "./panel-derecho/ParametrosHerramienta.svelte";
   import TiradasChat from "./panel-derecho/TiradasChat.svelte";
 </script>
 
-<aside class="panel-derecho">
+<aside class="panel-derecho" style:width={panelesLaterales.derecho === null ? null : `${panelesLaterales.derecho}px`}>
+  <DivisorPanel lado="derecho" />
   <!-- En el modo creador (solo el host) el sitio de las instancias es para los parámetros de la herramienta -->
   <div class="sub-fichas-activas">
     {#if modoCreador.activo && !esJugador}
@@ -25,7 +28,9 @@
 
 <style>
   .panel-derecho {
-    width: clamp(200px, 16vw, 250px); /* Borde más estrecho */
+    width: clamp(200px, 16vw, 250px); /* de serie; el usuario lo cambia arrastrando el borde (`DivisorPanel`) */
+    position: relative;
+    flex: none;
     height: 100%;
     background: #141416;
     border-left: 1px solid #27272a;

@@ -3,6 +3,8 @@
 <script lang="ts">
   import { partida } from "$lib/partida.svelte";
   import { ajustesVista } from "$lib/ajustesVista.svelte";
+  import { panelesLaterales } from "$lib/panelesLaterales.svelte";
+  import DivisorPanel from "./comunes/DivisorPanel.svelte";
   import ListaZonas from "./panel-izquierdo/ListaZonas.svelte";
   import ListaMapas from "./panel-izquierdo/ListaMapas.svelte";
   import BancoEntidades from "./panel-izquierdo/BancoEntidades.svelte";
@@ -79,7 +81,8 @@
   );
 </script>
 
-<aside class="panel-izquierdo">
+<aside class="panel-izquierdo" style:width={panelesLaterales.izquierdo === null ? null : `${panelesLaterales.izquierdo}px`}>
+  <DivisorPanel lado="izquierdo" />
   <div class="bloque-arriba">
     <div class="subseccion"><ListaZonas /></div>
     <div class="subseccion"><ListaMapas /></div>
@@ -126,7 +129,9 @@
 
 <style>
   .panel-izquierdo {
-    width: clamp(180px, 14vw, 225px);
+    width: clamp(180px, 14vw, 225px); /* de serie; el usuario lo cambia arrastrando el borde (`DivisorPanel`) */
+    position: relative;
+    flex: none;
     height: 100%;
     background: #141416;
     border-right: 1px solid #27272a;

@@ -2,6 +2,8 @@
 //
 // Mover una ventana flotante arrastrando su cabecera, sin que se salga de la pantalla.
 // Se usa como `onpointerdown` de la cabecera; los botones de la cabecera no inician el arrastre.
+import { guardarVentana } from "$lib/tamanosGuardados";
+
 export function moverVentana(e: PointerEvent, pos: { x: number; y: number }, ventana: HTMLElement | null) {
   if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
   const dx = e.clientX - pos.x;
@@ -14,6 +16,9 @@ export function moverVentana(e: PointerEvent, pos: { x: number; y: number }, ven
     pos.y = Math.max(10, Math.min(window.innerHeight - alto - 10, ev.clientY - dy));
   };
   const soltar = () => {
+    // Si la ventana recuerda su sitio (`use:redimensionable={{ pos, id }}`), se anota dónde se ha dejado
+    const id = ventana?.dataset.idVentana;
+    if (id) guardarVentana(id, { x: pos.x, y: pos.y });
     window.removeEventListener("pointermove", mover);
     window.removeEventListener("pointerup", soltar);
     window.removeEventListener("pointercancel", soltar);

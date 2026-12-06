@@ -9,9 +9,16 @@
 //
 // Con un alto elegido a mano, lo que no cabe se desplaza por dentro: las partes de la ventana (menos su cabecera, la primera) pasan a
 // poder encogerse y desplazarse, y la más alta se queda el espacio que sobre.
+//
+// Con `id`, el tamaño y el sitio que el usuario le da a la ventana se recuerdan (`tamanosGuardados.ts`, en este equipo): al volver a abrirla
+// aparece igual, ajustada a la pantalla de ahora. También anota el `id` en el elemento (`data-id-ventana`) para que `moverVentana` guarde
+// el sitio al soltarla.
+import { guardarVentana, ventanaGuardada } from "$lib/tamanosGuardados";
 
 export interface OpcionesRedimension {
   pos: { x: number; y: number };
+  /** Con un `id`, la ventana recuerda su tamaño y su sitio entre aperturas. */
+  id?: string;
   minAncho?: number;
   minAlto?: number;
 }
@@ -61,6 +68,40 @@ export function redimensionable(nodo: HTMLElement, opciones: OpcionesRedimension
   const tiradores: HTMLElement[] = [];
   let preparada = false;
 
+  /** Quita lo que el CSS limitaba (alto y ancho máximos) y deja que la ventana reparta su alto: ahora manda el tamaño elegido. */
+  function prepararTamano(alto: number) {
+    if (preparada) return;
+    preparada = true;
+    nodo.style.maxHeight = "none";
+    nodo.style.maxWidth = "none";
+    nodo.style.height = `${alto}px`;
+    repartir(nodo);
+  }
+
+  /** Anota dónde está y qué tamaño tiene (sin ancho ni alto elegidos aún, solo el sitio). */
+  function guardar() {
+    if (!opciones.id) return;
+    const caja = nodo.getBoundingClientRect();
+    guardarVentana(opciones.id, { x: opciones.pos.x, y: opciones.pos.y, ...(preparada ? { ancho: caja.width, alto: caja.height } : {}) });
+  }
+
+  if (opciones.id) {
+    nodo.dataset.idVentana = opciones.id;
+    // La de la última vez: su sitio y, si se le dio un tamaño, ese tamaño (ajustado a la pantalla de ahora)
+    const guardada = ventanaGuardada(opciones.id);
+    if (guardada.x !== undefined) opciones.pos.x = guardada.x;
+    if (guardada.y !== undefined) opciones.pos.y = guardada.y;
+    if (guardada.ancho !== undefined && guardada.alto !== undefined) {
+      nodo.style.width = `${guardada.ancho}px`;
+      // El contenido aún no está del todo montado: el reparto del alto espera al siguiente fotograma
+      nodo.style.maxHeight = "none";
+      nodo.style.maxWidth = "none";
+      nodo.style.height = `${guardada.alto}px`;
+      preparada = true;
+      requestAnimationFrame(() => repartir(nodo));
+    }
+  }
+
   for (const borde of BORDES) {
     const t = document.createElement("div");
     t.dataset.redim = borde;
@@ -78,14 +119,7 @@ export function redimensionable(nodo: HTMLElement, opciones: OpcionesRedimension
     const caja = nodo.getBoundingClientRect();
     const inicio = { x: e.clientX, y: e.clientY, izq: caja.left, arr: caja.top, ancho: caja.width, alto: caja.height };
     t.setPointerCapture(e.pointerId);
-    if (!preparada) {
-      preparada = true;
-      // Lo que el CSS limitaba (alto máximo, ancho máximo) deja de limitar: ahora manda lo que elija el usuario
-      nodo.style.maxHeight = "none";
-      nodo.style.maxWidth = "none";
-      nodo.style.height = `${caja.height}px`;
-      repartir(nodo);
-    }
+    prepararTamano(caja.height);
 
     const mover = (ev: PointerEvent) => {
       const dx = ev.clientX - inicio.x;
@@ -107,6 +141,7 @@ export function redimensionable(nodo: HTMLElement, opciones: OpcionesRedimension
       opciones.pos.y = arr;
     };
     const soltar = () => {
+      guardar();
       t.removeEventListener("pointermove", mover);
       t.removeEventListener("pointerup", soltar);
       t.removeEventListener("pointercancel", soltar);
@@ -119,6 +154,7 @@ export function redimensionable(nodo: HTMLElement, opciones: OpcionesRedimension
   return {
     update(nuevas: OpcionesRedimension) {
       opciones = nuevas;
+      if (opciones.id) nodo.dataset.idVentana = opciones.id;
     },
     destroy() {
       tiradores.forEach((t) => t.remove());

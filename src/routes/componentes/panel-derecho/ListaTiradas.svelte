@@ -62,7 +62,7 @@
     text-indent: -4ch;
   }
 
-  .veredicto { float: right; margin-right: 6px; font-size: 10px; text-indent: 0; letter-spacing: 0.3px; }
+  .veredicto { float: right; margin-right: 6px; font-size: calc(10px * var(--escala-chat, 1)); text-indent: 0; letter-spacing: 0.3px; }
   .veredicto.exito { color: #4ade80; }
   .veredicto.fallo { color: #a1a1aa; }
   .veredicto.critico { color: #facc15; }
@@ -71,7 +71,7 @@
   .hora {
     text-indent: 0; /* el inline-block heredaría la sangría negativa y se cortaría por la izquierda */
     color: #52525b;
-    font-size: 9px;
+    font-size: calc(9px * var(--escala-chat, 1));
     display: inline-block;
     margin-right: 6px;
     letter-spacing: -0.5px;
@@ -86,7 +86,7 @@
 
   .cmd {
     color: #e4e4e7;
-    font-size: 11px;
+    font-size: calc(11px * var(--escala-chat, 1));
     white-space: normal;
     word-break: break-word;
     line-height: 1.25;
@@ -98,7 +98,7 @@
 
   .total {
     color: #4ade80;
-    font-size: 12px;
+    font-size: calc(12px * var(--escala-chat, 1));
     float: right;
     text-indent: 0;
     margin-left: 6px;

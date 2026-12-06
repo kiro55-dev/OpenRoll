@@ -68,7 +68,7 @@
     background: transparent;
     border: none;
     color: white;
-    font-size: 12px;
+    font-size: calc(12px * var(--escala-chat, 1));
     outline: none;
     box-sizing: border-box;
   }

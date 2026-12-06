@@ -54,7 +54,7 @@
   class="ventana-flotante"
   style:left="{pos.x}px"
   style:top="{pos.y}px"
-  use:redimensionable={{ pos }}
+  use:redimensionable={{ pos, id: "partidas" }}
   role="dialog"
   aria-label="Partidas"
   tabindex="-1"

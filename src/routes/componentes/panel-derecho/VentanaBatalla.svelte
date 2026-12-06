@@ -160,7 +160,7 @@
   class="ventana-flotante"
   style:left="{pos.x}px"
   style:top="{pos.y}px"
-  use:redimensionable={{ pos }}
+  use:redimensionable={{ pos, id: "batalla" }}
   role="dialog"
   aria-label="Empezar batalla"
   tabindex="-1"

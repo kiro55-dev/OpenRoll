@@ -32,7 +32,7 @@
   class="ventana-flotante"
   style:left="{pos.x}px"
   style:top="{pos.y}px"
-  use:redimensionable={{ pos }}
+  use:redimensionable={{ pos, id: "colorFlecha" }}
   role="dialog"
   aria-label="Configuración de usuario"
   tabindex="-1"

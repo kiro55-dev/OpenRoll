@@ -217,7 +217,7 @@
   class="ventana-flotante"
   style:left="{pos.x}px"
   style:top="{pos.y}px"
-  use:redimensionable={{ pos }}
+  use:redimensionable={{ pos, id: "macros" }}
   role="dialog"
   aria-label="Macros"
   data-conserva-foco

@@ -190,7 +190,7 @@
   class="ventana-flotante"
   style:left="{pos.x}px"
   style:top="{pos.y}px"
-  use:redimensionable={{ pos }}
+  use:redimensionable={{ pos, id: "parametros" }}
   style:width={pestana === "variables" || pestana === "resultados" || pestana === "txt" ? "560px" : null}
   style:max-height="min(66.667vh, calc(100vh - {pos.y}px - 12px))"
   role="dialog"

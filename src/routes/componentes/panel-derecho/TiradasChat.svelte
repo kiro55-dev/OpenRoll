@@ -1,11 +1,28 @@
 <!-- src/routes/componentes/panel-derecho/TiradasChat.svelte -->
 <!-- Tiradas y chat integrados en el mismo recuadro: la lista arriba y la caja de comandos abajo. -->
 <script>
-  import { ayuda } from "$lib/ajustesVista.svelte";
+  import { ajustesVista, ayuda } from "$lib/ajustesVista.svelte";
   import ListaTiradas from "./ListaTiradas.svelte";
   import EntradaComando from "./EntradaComando.svelte";
   import { tiradas } from "$lib/tiradas.svelte";
   import { esJugador } from "$lib/modo";
+
+  // Ctrl (o Cmd) + rueda sobre el chat cambia el tamaño de su texto (sin Ctrl, la rueda desplaza la lista como siempre). El
+  // `preventDefault` evita además el zoom de la página que haría el navegador de un jugador. Ctrl + 0 lo deja como estaba.
+  /** @param {WheelEvent} e */
+  function alRueda(e) {
+    if (!e.ctrlKey && !e.metaKey) return;
+    e.preventDefault();
+    if (e.deltaY !== 0) ajustesVista.cambiarEscalaChat(e.deltaY < 0 ? 1 : -1);
+  }
+
+  /** @param {KeyboardEvent} e */
+  function alPulsarTecla(e) {
+    if ((e.ctrlKey || e.metaKey) && e.key === "0") {
+      e.preventDefault();
+      ajustesVista.restablecerEscalaChat();
+    }
+  }
 </script>
 
 <div class="cabecera">
@@ -26,7 +43,14 @@
   </button>
 </div>
 <!-- data-conserva-foco: escribir o pulsar en el chat no quita el foco a la ficha (de ella salen las variables) -->
-<div class="recuadro-chat-tiradas" data-conserva-foco>
+<div
+  class="recuadro-chat-tiradas"
+  data-conserva-foco
+  role="group"
+  style:--escala-chat={ajustesVista.escalaChat}
+  onwheel={alRueda}
+  onkeydown={alPulsarTecla}
+>
   <ListaTiradas />
   <EntradaComando />
 </div>

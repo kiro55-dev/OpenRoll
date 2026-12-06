@@ -14,6 +14,7 @@
   import { conexion } from "$lib/red/conexion.svelte";
   import EntradaSala from "./componentes/EntradaSala.svelte";
 
+  import { panelesLaterales } from "$lib/panelesLaterales.svelte";
   import PanelIzquierdo from "./componentes/PanelIzquierdo.svelte";
   import PanelDerecho from "./componentes/PanelDerecho.svelte";
   import Tablero from "./componentes/Tablero.svelte";
@@ -127,7 +128,7 @@
   const dentro = $derived(!esJugador || conexion?.estado.tipo === "dentro" || conexion?.estado.tipo === "reconectando");
 </script>
 
-<svelte:window onpointerdown={alPulsarEnLaVentana} onkeydown={alPulsarTecla} />
+<svelte:window onpointerdown={alPulsarEnLaVentana} onkeydown={alPulsarTecla} onresize={() => panelesLaterales.ajustarAVentana()} />
 
 <!-- Si algo falla al pintar la app, en vez de una pantalla negra se ve qué ha pasado (y se puede recargar) -->
 <svelte:boundary>
