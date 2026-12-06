@@ -69,6 +69,84 @@ fn webp_sin_perdidas(bytes: &[u8]) -> bool {
     sin_perdidas
 }
 
+// ---------------------------------------------------------------------------
+// GIF animado → WebP animado
+// ---------------------------------------------------------------------------
+
+/// Resolución máxima de una animación al pasarla de GIF a WebP animado: el lado MENOR en px, como en «480p» / «1440p» (si la
+/// animación es más grande se reduce, conservando la proporción; nunca se agranda). PARA EXPERIMENTAR: cambia el valor y recompila.
+/// De una ficha (foto de una ficha, que se ve pequeña en el tablero):
+pub const RESOLUCION_MAX_ANIMACION_FICHA: u32 = 480;
+/// Del fondo de un mapa:
+pub const RESOLUCION_MAX_ANIMACION_MAPA: u32 = 1440;
+/// Calidad (0-100) del WebP animado (con pérdida).
+pub const CALIDAD_WEBP_ANIMADO: f32 = 80.0;
+/// Topes para que un GIF enorme no cuelgue ni gaste toda la memoria: más fotogramas, o más píxeles en total (los de entrada o los de
+/// salida), y el GIF se guarda tal cual.
+const MAX_FOTOGRAMAS_ANIMACION: usize = 600;
+const MAX_PIXELES_ANIMACION: u64 = 600_000_000;
+
+/// Un GIF con varios fotogramas como WebP animado, con el lado menor de la imagen a lo sumo `resolucion_max` px.
+/// `Ok(None)`: el GIF no está animado (un solo fotograma). `Err`: no se puede convertir (dañado, demasiado grande…): se guarda tal cual.
+/// Los fotogramas se leen, reducen y codifican de uno en uno: nunca están todos en memoria.
+pub fn gif_a_webp_animado(bytes: &[u8], resolucion_max: u32) -> Result<Option<Vec<u8>>, String> {
+    use image::codecs::gif::GifDecoder;
+    use image::AnimationDecoder;
+    let decodificador = GifDecoder::new(std::io::Cursor::new(bytes)).map_err(|e| format!("GIF ilegible: {e}"))?;
+    let mut frames = decodificador.into_frames();
+    let primero = match frames.next() {
+        Some(f) => f.map_err(|e| format!("GIF ilegible: {e}"))?,
+        None => return Ok(None),
+    };
+    let Some(segundo) = frames.next() else { return Ok(None) };
+    let segundo = segundo.map_err(|e| format!("GIF ilegible: {e}"))?;
+
+    let (ancho, alto) = primero.buffer().dimensions();
+    let menor = ancho.min(alto).max(1);
+    let (nuevo_ancho, nuevo_alto) = if menor > resolucion_max {
+        let escala = f64::from(resolucion_max) / f64::from(menor);
+        (((f64::from(ancho) * escala).round() as u32).max(1), ((f64::from(alto) * escala).round() as u32).max(1))
+    } else {
+        (ancho, alto)
+    };
+    if nuevo_ancho > MAX_LADO_WEBP || nuevo_alto > MAX_LADO_WEBP {
+        return Err("La animación es demasiado grande para WebP".into());
+    }
+    let opciones = webp_animation::EncoderOptions {
+        encoding_config: Some(webp_animation::EncodingConfig::new_lossy(CALIDAD_WEBP_ANIMADO)),
+        allow_mixed: true,
+        ..Default::default()
+    };
+    let mut codificador =
+        webp_animation::Encoder::new_with_options((nuevo_ancho, nuevo_alto), opciones).map_err(|e| format!("WebP animado: {e}"))?;
+
+    let mut marca: i32 = 0;
+    let mut pixeles: u64 = 0;
+    let mut n = 0usize;
+    for frame in [Ok(primero), Ok(segundo)].into_iter().chain(frames) {
+        let frame = frame.map_err(|e| format!("GIF ilegible: {e}"))?;
+        n += 1;
+        pixeles = pixeles.saturating_add(u64::from(ancho) * u64::from(alto));
+        if n > MAX_FOTOGRAMAS_ANIMACION || pixeles > MAX_PIXELES_ANIMACION {
+            return Err("La animación tiene demasiados fotogramas o es demasiado grande".into());
+        }
+        // Duración: los GIF con 0 o 10 ms se ven a 100 ms en los navegadores
+        let (num, den) = frame.delay().numer_denom_ms();
+        let ms = (u64::from(num) / u64::from(den.max(1))) as i32;
+        let duracion = if ms <= 10 { 100 } else { ms };
+        let imagen = frame.into_buffer();
+        let imagen = if (nuevo_ancho, nuevo_alto) != imagen.dimensions() {
+            image::imageops::resize(&imagen, nuevo_ancho, nuevo_alto, image::imageops::FilterType::Triangle)
+        } else {
+            imagen
+        };
+        codificador.add_frame(imagen.as_raw(), marca).map_err(|e| format!("WebP animado: {e}"))?;
+        marca = marca.saturating_add(duracion);
+    }
+    let datos = codificador.finalize(marca).map_err(|e| format!("WebP animado: {e}"))?;
+    Ok(Some(datos.to_vec()))
+}
+
 /// El fondo de un mapa convertido a WebP (respetando la orientación EXIF y la transparencia). `None` si no se puede
 /// (no decodifica, demasiado grande para WebP...): entonces se guarda el original.
 fn mapa_a_webp(origen: &Path) -> Option<(Vec<u8>, image::DynamicImage)> {
@@ -122,6 +200,33 @@ pub fn importar(dir_datos: &Path, origen: &Path, uso: Uso) -> Result<String, Str
             meta.len() / (1024 * 1024),
             MAX_BYTES / (1024 * 1024)
         ));
+    }
+
+    // Un GIF animado pasa a WebP animado, reducido a la resolución máxima de su uso (mapa o ficha); si no está animado se trata
+    // como cualquier imagen, y si no se puede convertir se guarda tal cual
+    if ext == "gif" {
+        let bytes = fs::read(origen).map_err(|e| format!("No se puede leer la imagen: {e}"))?;
+        let maximo = if uso == Uso::Mapa { RESOLUCION_MAX_ANIMACION_MAPA } else { RESOLUCION_MAX_ANIMACION_FICHA };
+        match gif_a_webp_animado(&bytes, maximo) {
+            Ok(Some(webp)) => {
+                let ruta = guardar_imagen(dir_datos, &webp, "webp")?;
+                if uso == Uso::Mapa {
+                    // La miniatura del mapa es su primer fotograma
+                    use crate::tablero_general::miniaturas::{decodificar, guardar_desde_imagen, ruta_miniatura, Tipo};
+                    if let (Some(rel), Some(primero)) = (ruta_miniatura(&ruta, Tipo::Mapa).filter(|r| !dir_datos.join(r).is_file()), decodificar(origen)) {
+                        if let Err(e) = guardar_desde_imagen(dir_datos, &rel, Tipo::Mapa, &primero) {
+                            eprintln!("[imagenes] miniatura del mapa: {e}");
+                        }
+                    }
+                }
+                return Ok(ruta);
+            }
+            Ok(None) => {}
+            Err(e) => {
+                eprintln!("[imagenes] el GIF no se convierte a WebP animado ({e}): se guarda tal cual");
+                return guardar_imagen(dir_datos, &bytes, "gif");
+            }
+        }
     }
 
     // El fondo de un mapa se guarda como WebP con pérdida. Un WebP que ya es con pérdida se deja como está (recomprimirlo
@@ -181,6 +286,14 @@ pub fn dimensiones_de_bytes(bytes: &[u8]) -> Option<(u32, u32)> {
 /// rasterizadas (nada de SVG, que puede llevar scripts) y cuyo contenido sea de verdad una imagen de ese tipo.
 pub fn importar_bytes(dir_datos: &Path, bytes: &[u8], extension: &str) -> Result<String, String> {
     let ext = validar_bytes(bytes, extension)?;
+    // Un GIF animado (foto de una ficha) se guarda como WebP animado reducido, igual que uno que elige el host
+    if ext == "gif" {
+        match gif_a_webp_animado(bytes, RESOLUCION_MAX_ANIMACION_FICHA) {
+            Ok(Some(webp)) => return guardar_imagen(dir_datos, &webp, "webp"),
+            Ok(None) => {}
+            Err(e) => eprintln!("[imagenes] el GIF no se convierte a WebP animado ({e}): se guarda tal cual"),
+        }
+    }
     guardar_imagen(dir_datos, bytes, &ext)
 }
 
@@ -316,6 +429,57 @@ mod tests {
         assert_eq!(fs::read_dir(datos.join("imagenes")).unwrap().count(), 1);
         // La foto de una ficha se guarda tal cual
         assert!(importar(&datos, &origen.join("mapa.png"), Uso::Ficha).unwrap().ends_with(".png"));
+    }
+
+    /// Un GIF de `n` fotogramas de `ancho`×`alto`, cada uno de un color.
+    fn gif_de(n: u8, ancho: u32, alto: u32) -> Vec<u8> {
+        use image::codecs::gif::GifEncoder;
+        let mut salida = Vec::new();
+        {
+            let mut e = GifEncoder::new(&mut salida);
+            for i in 0..n {
+                let img = image::RgbaImage::from_pixel(ancho, alto, image::Rgba([i * 40, 200, 10, 255]));
+                e.encode_frame(image::Frame::from_parts(img, 0, 0, image::Delay::from_numer_denom_ms(100, 1))).unwrap();
+            }
+        }
+        salida
+    }
+
+    #[test]
+    fn un_gif_animado_pasa_a_webp_animado_reducido_y_uno_quieto_no() {
+        let animado = gif_de(3, 200, 100);
+        let webp = gif_a_webp_animado(&animado, 40).unwrap().expect("tiene varios fotogramas");
+        assert!(webp.starts_with(b"RIFF") && &webp[8..12] == b"WEBP");
+        assert!(webp.windows(4).any(|w| w == b"ANMF"), "es animado");
+        // El lado menor pasa de 100 a 40 y el mayor conserva la proporción
+        assert_eq!(dimensiones_de_bytes(&webp), Some((80, 40)));
+        // Si ya es más pequeño que el máximo no se agranda
+        let pequeno = gif_a_webp_animado(&animado, 480).unwrap().unwrap();
+        assert_eq!(dimensiones_de_bytes(&pequeno), Some((200, 100)));
+        // Con un solo fotograma no hay animación que conservar
+        assert_eq!(gif_a_webp_animado(&gif_de(1, 50, 50), 480).unwrap(), None);
+    }
+
+    #[test]
+    fn el_gif_animado_de_un_mapa_o_una_ficha_se_guarda_como_webp_animado() {
+        let datos = dir_temporal("img_gif");
+        let origen = dir_temporal("img_gif_o");
+        fs::create_dir_all(&origen).unwrap();
+        fs::write(origen.join("anim.gif"), gif_de(3, 64, 32)).unwrap();
+        let mapa = importar(&datos, &origen.join("anim.gif"), Uso::Mapa).unwrap();
+        assert!(mapa.ends_with(".webp"), "{mapa}");
+        assert!(fs::read(datos.join(&mapa)).unwrap().windows(4).any(|w| w == b"ANMF"));
+        assert_eq!(dimensiones(&datos, &mapa), Some((64, 32)));
+        let mini = crate::tablero_general::miniaturas::ruta_miniatura(&mapa, crate::tablero_general::miniaturas::Tipo::Mapa).unwrap();
+        assert!(datos.join(mini).is_file(), "su miniatura es el primer fotograma");
+        let ficha = importar(&datos, &origen.join("anim.gif"), Uso::Ficha).unwrap();
+        assert_eq!(ficha, mapa, "mismo contenido, mismo archivo");
+        // Un GIF de un fotograma sigue siendo una imagen cualquiera
+        image::RgbaImage::from_pixel(16, 16, image::Rgba([10, 200, 10, 255])).save(origen.join("quieto.gif")).unwrap();
+        assert!(importar(&datos, &origen.join("quieto.gif"), Uso::Ficha).unwrap().ends_with(".gif"));
+        assert!(importar(&datos, &origen.join("quieto.gif"), Uso::Mapa).unwrap().ends_with(".webp"));
+        // La foto que sube un jugador pasa por lo mismo
+        assert!(importar_bytes(&datos, &gif_de(2, 30, 30), "gif").unwrap().ends_with(".webp"));
     }
 
     #[test]

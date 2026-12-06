@@ -30,6 +30,7 @@ chrono = "0.4" # Para sacar la hora "HH:MM" directamente en Rust
 rand = "0.10.3"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 webp = "0.3"
+webp-animation = { version = "0.10", default-features = false }
 axum = { version = "0.8.9", features = ["ws"] }
 argon2 = "0.6.0"
 base64 = "0.23.1"

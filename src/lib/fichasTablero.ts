@@ -3,6 +3,8 @@
 // dibujan. En el tablero todas son un cuadrado que ocupa justo las casillas de su cuerpo (girado si
 // lo está), con un borde del color de su tipo (el mismo que la forma del banco y de «Fichas activas»).
 // Las fichas con el foco dibujan además las formas de sus parámetros (rombo, círculo...).
+import { originalesAnimados } from "$lib/animacion";
+import { proporcionDeCuerpo, rectanguloVisible } from "$lib/recorteFoto";
 import type { Casilla, DefinicionParametro, Forma, Instancia, TipoEntidad } from "$lib/partida.svelte";
 import {
   extremos,
@@ -215,7 +217,12 @@ export function dibujarFicha(
   ctx.rotate(giro);
   // Espejo en el eje de la propia ficha (ya girada): la foto se ve de derecha a izquierda
   if (ficha.instancia.espejo) ctx.scale(-1, 1);
-  if (img) {
+  const encuadre = ficha.instancia.base.foto_encuadre;
+  if (img && encuadre && originalesAnimados.has(img)) {
+    // Un GIF animado se dibuja entero (no su miniatura, que es un fotograma): con el encuadre que se le dio a la ficha
+    const v = rectanguloVisible({ ancho: img.naturalWidth, alto: img.naturalHeight }, encuadre, proporcionDeCuerpo(ancho, alto));
+    ctx.drawImage(img, v.sx, v.sy, v.ancho, v.alto, -ancho / 2, -alto / 2, ancho, alto);
+  } else if (img) {
     const escala = Math.max(ancho / img.naturalWidth, alto / img.naturalHeight);
     const sw = ancho / escala;
     const sh = alto / escala;

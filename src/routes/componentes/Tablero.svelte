@@ -22,6 +22,7 @@
   import { apuntarArea } from '$lib/apuntarArea.svelte';
   import { modoCreador } from '$lib/modoCreador.svelte';
   import { haySeleccion, puertaEn } from '$lib/mazmorra';
+  import { esAnimada, originalesAnimados } from '$lib/animacion';
   import { dibujarMazmorra } from '$lib/dibujoMazmorra';
   import { vistaJugador, comoJugador } from '$lib/vistaJugador.svelte';
   import { dibujarZona } from '$lib/fichasTablero';
@@ -701,8 +702,16 @@
   // Depende de: imagen, mapa, cámara y tamaño del tablero.
   $effect(() => {
     const { w, h } = dimsMundo();
-    pendiente.fondo = { img: imagenFondo, w, h, cam, ancho, alto, dpr };
+    pendiente.fondo = { img: imagenFondo, w, h, cam, ancho, alto, dpr, animado: fondoAnimado };
     programar();
+  });
+
+  // Un fondo animado (GIF o WebP animado) no se dibuja en el lienzo, que solo tendría un fotograma: va en un <img> de la página
+  // detrás de los lienzos, que el navegador anima él solo. La cámara se le aplica con un transform de CSS (no se repinta nada).
+  let deteccionAnimada = $state(0); // sube cuando se sabe si un WebP está animado
+  const fondoAnimado = $derived.by(() => {
+    void deteccionAnimada;
+    return esAnimada(mapa?.url_imagen_fondo, () => deteccionAnimada++);
   });
 
   // Casillas del mapa (lo mismo que calcula Rust en tablero.rs). Se usa el tamaño que se está
@@ -787,7 +796,11 @@
     programar();
   });
 
+  /** Alguna ficha dibujada en el último pintado lleva un GIF: hay que seguir repintando para que se mueva. */
+  let hayFotosAnimadas = false;
+
   function pintarFichas() {
+    hayFotosAnimadas = false;
     const ctx = prepararCanvas(canvasFichas, ancho, alto, dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0); // en px de pantalla
     const repintar = () => {
@@ -797,6 +810,15 @@
     // La foto de la ficha es su miniatura (la misma que usa todo lo demás); null hasta que esté lista
     /** @param {import("$lib/partida.svelte").Entidad} base */
     const imagen = (base) => {
+      // Un GIF se dibuja el original (con su animación) en vez de la miniatura, que es un solo fotograma
+      if (esAnimada(base.foto_url, repintar)) {
+        hayFotosAnimadas = true;
+        const original = imagenDe(urlDeImagen(base.foto_url), repintar);
+        if (original) {
+          originalesAnimados.add(original);
+          return original;
+        }
+      }
       const url = base.foto_url ? miniaturas.deFicha(base) : '';
       return url ? imagenDe(url, repintar) : null;
     };
@@ -968,6 +990,11 @@
     if (fichasPendientes && ancho && alto) {
       fichasPendientes = false;
       pintarFichas();
+      // Fichas con un GIF: siguiente fotograma
+      if (hayFotosAnimadas) {
+        fichasPendientes = true;
+        programar();
+      }
     }
 
     if ((marcasPendientes || pings.length) && ancho && alto) {
@@ -993,6 +1020,7 @@
 
   function pintarFondo(f) {
     const ctx = prepararCanvas(canvasFondo, f.ancho, f.alto, f.dpr);
+    if (f.animado && f.img) return; // el <img> animado hace de fondo
     ctx.setTransform(f.dpr * f.cam.zoom, 0, 0, f.dpr * f.cam.zoom, f.dpr * f.cam.x, f.dpr * f.cam.y);
     if (f.img) {
       ctx.imageSmoothingQuality = 'high';
@@ -1146,6 +1174,17 @@
   ondblclick={() => ajustarVista()}
 >
   <canvas bind:this={canvasFondo}></canvas>
+  {#if fondoAnimado && imagenFondo && mapa?.url_imagen_fondo}
+    <img
+      class="fondo-animado"
+      alt=""
+      draggable="false"
+      src={urlDeImagen(mapa.url_imagen_fondo)}
+      style:width="{mapa.ancho || 1000}px"
+      style:height="{mapa.alto || 1000}px"
+      style:transform="translate({cam.x}px, {cam.y}px) scale({cam.zoom})"
+    />
+  {/if}
   <canvas bind:this={canvasMazmorra}></canvas>
   <canvas bind:this={canvasRejilla}></canvas>
   <canvas bind:this={canvasFichas}></canvas>
@@ -1197,6 +1236,10 @@
   .sin-mapa.tapa { background: #18181b; color: #52525b; font-size: 22px; z-index: 2; }
   .tablero.arrastrando {
     cursor: grabbing;
+  }
+  /* El fondo animado: del tamaño del mapa en unidades de mundo, y la cámara (posición y zoom) como transform */
+  .fondo-animado {
+    position: absolute; left: 0; top: 0; max-width: none; transform-origin: 0 0; pointer-events: none; user-select: none;
   }
   canvas {
     position: absolute;
