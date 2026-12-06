@@ -236,7 +236,6 @@
       {#if !esJugador}
         <span
           class="ojo"
-          class:cerrado={ficha.oculto}
           role="button"
           tabindex="-1"
           aria-label={ficha.oculto ? "Mostrar a los jugadores" : "Ocultar a los jugadores"}
@@ -516,10 +515,9 @@
   .tarjeta.oculta .foto, .tarjeta.oculta .texto { opacity: 0.55; }
   .ojo {
     flex-shrink: 0; display: flex; align-items: center; justify-content: center;
-    width: 24px; height: 24px; border-radius: 4px; color: #a1a1aa; cursor: pointer;
+    width: 24px; height: 24px; border-radius: 4px; color: #D9D9D9; cursor: pointer;
   }
-  .ojo:hover { background: #3f3f46; color: #f4f4f5; }
-  .ojo.cerrado { color: #f59e0b; }
+  .ojo:hover { background: #3f3f46; }
 
   .resumen { display: flex; flex-direction: column; align-items: flex-end; gap: 1px; font-size: 12px; font-weight: bold; }
   .resumen span { padding: 0 3px; border-radius: 3px; }

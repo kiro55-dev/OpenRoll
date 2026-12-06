@@ -6,6 +6,7 @@
 // props ni callbacks (`onRecargarZonas`...) que atravesar de padre a hijo.
 //
 // Rust sigue siendo la fuente de verdad: cada método escribe en Rust y vuelve a leer.
+import { guardarMapaAbierto, mapaAbiertoDe } from "$lib/mapaAbiertoGuardado";
 import type { Encuadre } from "$lib/recorteFoto";
 import { EVENTO_PARTIDA_CAMBIADA, invoke, listen } from "$lib/backend";
 import type { PartesCambiadas } from "$lib/red/replica";
@@ -604,7 +605,15 @@ class Partida {
         return;
       }
     }
-    await this.seleccionarZona(this.zonasOrdenadas[0]?.id ?? null);
+    // El host vuelve al mapa que tenía abierto en esta partida (si todavía existe); si no, a la primera zona y su primer mapa
+    await this.recargarPartidas().catch(() => {});
+    const guardado = mapaAbiertoDe(this.partidas.actual);
+    if (guardado && this.zonas.some((z) => z.id === guardado.zona)) {
+      this.zonaId = guardado.zona;
+      await this.recargarMapas(guardado.mapa);
+    } else {
+      await this.seleccionarZona(this.zonasOrdenadas[0]?.id ?? null);
+    }
     await this.recargarEntidades();
   }
 
@@ -1859,6 +1868,7 @@ class Partida {
 
   #abrirMapa(mapa: Mapa | null) {
     this.mapaActual = mapa;
+    if (!esJugador && mapa) guardarMapaAbierto(this.partidas.actual, { zona: mapa.id_zona, mapa: mapa.id });
     // Los jugadores ven el mapa que el host tiene abierto (si lo comparte): se le dice a Rust. Un fallo no importa.
     if (!esJugador) void Promise.resolve(invoke("abrir_mapa", { id: mapa?.id ?? null })).catch(() => {});
     if (!mapa) return;

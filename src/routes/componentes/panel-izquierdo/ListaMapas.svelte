@@ -169,7 +169,6 @@
           <!-- El ojo de compartir: abierto = los jugadores de la sala ven este mapa (al momento); cerrado = solo el host. Pulsarlo alterna -->
           <span
             class="compartir"
-            class:cerrado={!m.compartido}
             role="button"
             tabindex="-1"
             aria-label={m.compartido ? "Dejar de compartir con los jugadores" : "Compartir con los jugadores"}
@@ -265,13 +264,12 @@
   .convirtiendo { font-size: 9px; color: #a1a1aa; padding: 0 2px; }
   .previa-mapa { font-size: 12px; display: block; pointer-events: none; color:#d4d4d8}
   .item-mapa { position: relative; }
-  /* El ojo de compartir, arriba a la derecha de la tarjeta, sobre un fondo negro al 50 % para que se distinga con cualquier miniatura */
+  /* El ojo de compartir, arriba a la derecha de la tarjeta, sobre un fondo negro al 66 % para que se distinga con cualquier miniatura */
   .compartir {
     position: absolute; top: 4px; right: 4px; display: flex; align-items: center; justify-content: center;
-    width: 24px; height: 24px; border-radius: 4px; background: rgba(0, 0, 0, 0.5); color: #22c55e; cursor: pointer;
+    width: 24px; height: 24px; border-radius: 4px; background: rgba(0, 0, 0, 0.66); color: #D9D9D9; cursor: pointer;
   }
-  .compartir:hover { background: rgba(0, 0, 0, 0.7); }
-  .compartir.cerrado { color: #f59e0b; }
+  .compartir:hover { background: rgba(0, 0, 0, 0.8); }
   .nombre-mapa { font-size: 9px; color: #d4d4d8; display: block; margin-top: 2px; pointer-events: none; }
 
   /* Efecto hueco punteado mientras se arrastra */
