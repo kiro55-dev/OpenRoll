@@ -54,13 +54,20 @@ import {
 export type Herramienta = "seleccion" | "suelo" | "muros" | "puertas" | "oscuridad" | "luz" | "inicial";
 
 /** Botones de la barra que no son una herramienta (no se «eligen»: hacen algo al pulsarlos). Salen antes que las herramientas. */
-export const ACCIONES: { id: "deshacer"; nombre: string; ayuda: string; rutas: string[]; ejecutar: () => void }[] = [
+export const ACCIONES: { id: "deshacer" | "rehacer"; nombre: string; ayuda: string; rutas: string[]; ejecutar: () => void }[] = [
   {
     id: "deshacer",
     nombre: "Deshacer",
     ayuda: "\nCtrl + Z",
     rutas: ["M9 14 L4 9 L9 4", "M4 9 H14 A6 6 0 0 1 14 21 H9"],
     ejecutar: () => void modoCreador.deshacer()
+  },
+  {
+    id: "rehacer",
+    nombre: "Rehacer",
+    ayuda: "\nCtrl + Mayús + Z",
+    rutas: ["M15 14 L20 9 L15 4", "M20 9 H10 A6 6 0 0 0 10 21 H15"],
+    ejecutar: () => void modoCreador.rehacer()
   }
 ];
 
@@ -485,6 +492,13 @@ class ModoCreador {
     if (this.#trazo) return;
     this.vaciarSeleccion();
     await partida.deshacerMazmorra();
+  }
+
+  /** Ctrl+Mayús+Z: rehace lo último que se deshizo (una edición nueva lo vacía). */
+  async rehacer() {
+    if (this.#trazo) return;
+    this.vaciarSeleccion();
+    await partida.rehacerMazmorra();
   }
 
   /** Los jugadores olvidan lo explorado del mapa abierto (Rust vuelve a descubrir al momento lo que ven ahora). */

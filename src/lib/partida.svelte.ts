@@ -1805,6 +1805,20 @@ class Partida {
     }
   }
 
+  /** Ctrl+Mayús+Z en el modo creador: rehace lo último que se deshizo de la mazmorra. `false` si no había nada que rehacer. */
+  async rehacerMazmorra(): Promise<boolean> {
+    if (esJugador) return false;
+    try {
+      const mapa = await invoke<Mapa | null>("rehacer_mazmorra");
+      if (!mapa) return false;
+      this.#ponerMapa(mapa);
+      return true;
+    } catch (e) {
+      this.avisar(String(e));
+      return false;
+    }
+  }
+
   /** Abre o cierra la puerta de ese borde del mapa abierto (toda la puerta). */
   async alternarPuerta(borde: Borde): Promise<void> {
     const id = this.mapaActual?.id;

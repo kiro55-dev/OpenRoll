@@ -241,6 +241,9 @@ pub struct EstadoPartida {
     /// Lo que deshace cada edición de mazmorra hecha en esta sesión (mapa, cambios inversos), la última al final. Efímero: Ctrl+Z en el modo creador.
     #[serde(skip)]
     pub deshacer_mazmorra: Vec<(u16, crate::tablero_general::mazmorra::CambiosMazmorra)>,
+    /// Lo mismo para rehacer lo que se acaba de deshacer (Ctrl+Mayús+Z). Una edición nueva lo vacía. Efímero.
+    #[serde(skip)]
+    pub rehacer_mazmorra: Vec<(u16, crate::tablero_general::mazmorra::CambiosMazmorra)>,
     /// Lo que ven ahora las fichas de los jugadores en cada mapa con mazmorra (ver vision.rs). Efímero: se calcula al cargar
     /// y tras cada cambio que la afecte (`partida::registrar`).
     #[serde(skip)]
@@ -324,6 +327,7 @@ impl Default for EstadoPartida {
             restriccion_jugadores: Default::default(),
             macros_en_curso: false,
             deshacer_mazmorra: Vec::new(),
+            rehacer_mazmorra: Vec::new(),
             vision: Default::default(),
         }
     }

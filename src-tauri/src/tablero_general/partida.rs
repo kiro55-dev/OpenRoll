@@ -1283,6 +1283,7 @@ pub fn editar_mazmorra_en(id_mapa: u16, edicion: &EdicionMazmorra, state: &AppSt
         if est.deshacer_mazmorra.len() > MAX_DESHACER_MAZMORRA {
             est.deshacer_mazmorra.remove(0);
         }
+        est.rehacer_mazmorra.clear(); // una edición nueva deja sin sentido lo que se podía rehacer
     }
     est.mapas.iter().find(|m| m.id == id_mapa).cloned().ok_or_else(|| "Ese mapa no existe".into())
 }
@@ -1298,17 +1299,39 @@ pub fn deshacer_mazmorra(state: State<'_, AppState>) -> Result<Option<Mapa>, Str
 }
 
 pub fn deshacer_mazmorra_en(state: &AppState) -> Result<Option<Mapa>, String> {
+    pasar_por_el_historial(state, true)
+}
+
+/// Ctrl+Mayús+Z en el modo creador: rehace lo último que se deshizo. `None` si no hay nada que rehacer.
+#[tauri::command]
+pub fn rehacer_mazmorra(state: State<'_, AppState>) -> Result<Option<Mapa>, String> {
+    rehacer_mazmorra_en(&state)
+}
+
+pub fn rehacer_mazmorra_en(state: &AppState) -> Result<Option<Mapa>, String> {
+    pasar_por_el_historial(state, false)
+}
+
+/// Aplica lo último de la pila de deshacer (`deshaciendo`) o de la de rehacer, y deja su inverso en la otra.
+fn pasar_por_el_historial(state: &AppState, deshaciendo: bool) -> Result<Option<Mapa>, String> {
     let mut est = state.lock();
-    while let Some((id_mapa, cambios)) = est.deshacer_mazmorra.pop() {
-        if !est.mapas.iter().any(|m| m.id == id_mapa) {
+    loop {
+        let paso = if deshaciendo { est.deshacer_mazmorra.pop() } else { est.rehacer_mazmorra.pop() };
+        let Some((id_mapa, cambios)) = paso else { return Ok(None) };
+        let Some(mapa) = est.mapas.iter().find(|m| m.id == id_mapa) else {
             continue; // el mapa ya no existe (está en la papelera): se pasa a lo anterior
-        }
+        };
         if !cambios.vacio() {
+            let contrario = mazmorra::inverso(mapa, &cambios);
             registrar(&mut est, &state.almacen, DeltaPartida::MazmorraCambiada { id_mapa, cambios });
+            let otra = if deshaciendo { &mut est.rehacer_mazmorra } else { &mut est.deshacer_mazmorra };
+            otra.push((id_mapa, contrario));
+            if otra.len() > MAX_DESHACER_MAZMORRA {
+                otra.remove(0);
+            }
         }
         return Ok(est.mapas.iter().find(|m| m.id == id_mapa).cloned());
     }
-    Ok(None)
 }
 
 /// Abre o cierra la puerta de ese borde (con todos los bordes de puerta seguidos a él). Devuelve el mapa como queda.
@@ -2133,6 +2156,36 @@ mod tests_partidas {
             e.aplicar_delta(&d);
             assert_eq!(e.instancias_activas.last().unwrap().id_instancia, i);
         }
+    }
+
+    #[test]
+    fn rehacer_la_mazmorra_vuelve_a_lo_deshecho_y_una_edicion_nueva_lo_vacia() {
+        use crate::tablero_general::mazmorra::{self, EdicionMazmorra, EstiloMuro, Tramo};
+        let state = estado_en_a("rehacer_mazmorra");
+        let mapa = Mapa {
+            id: 1, id_zona: 1, nombre: "1".into(), url_imagen_fondo: None, ancho: 1000, alto: 1000, rejilla: 50,
+            color_opacidad: vec![255, 255, 255, 76], grosor: 1, orden: 0, compartido: true, batalla: None, mazmorra: None,
+        };
+        procesar_delta(&state, DeltaPartida::MapaCreado(zona(1), mapa));
+        let muro = EstiloMuro { color: [0, 0, 0, 255], grosor: 3 };
+        let suelo = |x1: u16| vec![Tramo { y: 0, x0: 0, x1, v: 1 }];
+        let casillas = |s: &AppState| s.lock().mapas[0].mazmorra.as_ref().map_or(0, |m| mazmorra::contar(&m.suelo));
+        editar_mazmorra_en(1, &EdicionMazmorra::Suelo { casillas: suelo(3), color: Some([90, 90, 90, 255]), muro }, &state).unwrap();
+        assert_eq!(casillas(&state), 4);
+        assert!(rehacer_mazmorra_en(&state).unwrap().is_none(), "no hay nada que rehacer todavía");
+        deshacer_mazmorra_en(&state).unwrap();
+        assert_eq!(casillas(&state), 0);
+        rehacer_mazmorra_en(&state).unwrap().expect("rehace");
+        assert_eq!(casillas(&state), 4);
+        // Se puede ir y venir
+        deshacer_mazmorra_en(&state).unwrap();
+        rehacer_mazmorra_en(&state).unwrap();
+        assert_eq!(casillas(&state), 4);
+        // Una edición nueva deja sin sentido lo que se podía rehacer
+        deshacer_mazmorra_en(&state).unwrap();
+        editar_mazmorra_en(1, &EdicionMazmorra::Suelo { casillas: suelo(1), color: Some([90, 90, 90, 255]), muro }, &state).unwrap();
+        assert!(rehacer_mazmorra_en(&state).unwrap().is_none());
+        assert_eq!(casillas(&state), 2);
     }
 
     #[test]

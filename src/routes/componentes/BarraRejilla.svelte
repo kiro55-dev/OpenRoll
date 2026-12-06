@@ -238,8 +238,9 @@
     width: 32px; height: 30px; display: flex; align-items: center; justify-content: center; padding: 0;
     background: #18181b; color: #e4e4e7; border: 1px solid #3f3f46; border-radius: 4px; cursor: pointer; font-size: 16px;
   }
-  /* Las acciones (deshacer) van separadas de las herramientas con un margen */
-  .herramienta.accion { margin-right: 8px; }
+  /* Las acciones (deshacer, rehacer) van separadas de las herramientas con un margen */
+  .herramienta.accion { margin-right: -1px; } /* con el gap de 4 px quedan 3 px entre ellas */
+  .herramienta.accion + .herramienta:not(.accion) { margin-left: 9px; } /* separa las acciones de las herramientas como antes (12 px) */
   .herramienta:hover { border-color: #71717a; }
   .herramienta.elegida { background: #1e3a5f; border-color: #38bdf8; }
   .separador { align-self: stretch; width: 1px; background: #52525b; margin: 0 2px; }

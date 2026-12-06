@@ -48,6 +48,12 @@
     if (e.key === "Escape") partida.limpiarSeleccionBanco();
     // Ctrl+Z (la papelera) es del host; el jugador solo borra sus instancias con Supr (más abajo)
     if (esJugador && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") return;
+    // Ctrl+Mayús+Z rehace en el modo creador (lo único que se puede rehacer: la papelera no tiene)
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "z") {
+      e.preventDefault();
+      if (modoCreador.activo) void modoCreador.rehacer();
+      return;
+    }
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z") {
       e.preventDefault();
       // En el modo creador Ctrl+Z deshace la mazmorra (no toca la papelera)
