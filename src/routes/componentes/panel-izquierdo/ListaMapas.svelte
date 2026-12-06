@@ -166,16 +166,33 @@
           {/if}
         </button>
         {#if !esJugador}
-          <!-- La casilla de compartir: marcada, los jugadores de la sala ven este mapa (al momento) -->
-          <input
-            type="checkbox"
+          <!-- El ojo de compartir: abierto = los jugadores de la sala ven este mapa (al momento); cerrado = solo el host. Pulsarlo alterna -->
+          <span
             class="compartir"
-            checked={m.compartido}
-            title={ayuda(m.compartido ? "Lo ven los jugadores. Desmárcalo para dejar de compartirlo" : "Márcalo para que lo vean los jugadores")}
-            aria-label="Compartir con los jugadores"
+            class:cerrado={!m.compartido}
+            role="button"
+            tabindex="-1"
+            aria-label={m.compartido ? "Dejar de compartir con los jugadores" : "Compartir con los jugadores"}
+            aria-pressed={m.compartido}
+            title={ayuda(m.compartido ? "Lo ven los jugadores. Pulsa para dejar de compartirlo" : "Solo lo ves tú. Pulsa para que lo vean los jugadores")}
             onpointerdown={(e) => e.stopPropagation()}
-            onchange={(e) => void partida.compartirMapa(m, e.currentTarget.checked)}
-          />
+            onclick={(e) => {
+              e.stopPropagation();
+              void partida.compartirMapa(m, !m.compartido);
+            }}
+            onkeydown={(e) => e.stopPropagation()}
+          >
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              {#if m.compartido}
+                <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" />
+                <circle cx="12" cy="12" r="3" />
+              {:else}
+                <!-- Ojo cerrado: párpado y pestañas -->
+                <path d="M3 10c2.2 3.2 5.2 5 9 5s6.8-1.8 9-5" />
+                <path d="M5 13l-2 3M9.5 15.2L8.5 18.5M14.5 15.2l1 3.3M19 13l2 3" />
+              {/if}
+            </svg>
+          </span>
         {/if}
       </div>
     {/each}
@@ -248,7 +265,13 @@
   .convirtiendo { font-size: 9px; color: #a1a1aa; padding: 0 2px; }
   .previa-mapa { font-size: 12px; display: block; pointer-events: none; color:#d4d4d8}
   .item-mapa { position: relative; }
-  .compartir { position: absolute; top: 4px; right: 4px; margin: 0; width: 13px; height: 13px; cursor: pointer; accent-color: #22c55e; }
+  /* El ojo de compartir, arriba a la derecha de la tarjeta, sobre un fondo negro al 50 % para que se distinga con cualquier miniatura */
+  .compartir {
+    position: absolute; top: 4px; right: 4px; display: flex; align-items: center; justify-content: center;
+    width: 24px; height: 24px; border-radius: 4px; background: rgba(0, 0, 0, 0.5); color: #22c55e; cursor: pointer;
+  }
+  .compartir:hover { background: rgba(0, 0, 0, 0.7); }
+  .compartir.cerrado { color: #f59e0b; }
   .nombre-mapa { font-size: 9px; color: #d4d4d8; display: block; margin-top: 2px; pointer-events: none; }
 
   /* Efecto hueco punteado mientras se arrastra */

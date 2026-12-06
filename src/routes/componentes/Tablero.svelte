@@ -1154,7 +1154,7 @@
   data-conserva-foco
   role="application"
   aria-label="Tablero de juego"
-  title={ayuda("Rueda: zoom\nArrastrar: mover la vista o una ficha (las que tienen foco, juntas)\nArrastrar click derecho: Dibujar una flecha\nEnter cuando el origen de una flecha está sobre una instancia: mover la instancia\nEnter (en una batalla): pasar el turno\nCtrl+clic: añadir o quitar del foco\nCtrl+arrastrar en el fondo: seleccionar con un recuadro\nDoble clic: centrar\nClic central: aviso\nArrastrar con botón derecho: medir\nClic derecho: rotar\nCtrl+clic derecho: rotar y espejar")}
+  title={ayuda(modoCreador.activo && !esJugador ? "Modo edición\nClic central (arrastrar): mover el mapa\nRueda: ampliar o reducir\nClic izquierdo: acción principal según herramienta seleccionada\nClic derecho: acción secundaría según herramienta seleccionada" : "Rueda: zoom\nArrastrar: mover la vista o una ficha (las que tienen foco, juntas)\nArrastrar click derecho: Dibujar una flecha\nEnter cuando el origen de una flecha está sobre una instancia: mover la instancia\nEnter (en una batalla): pasar el turno\nCtrl+clic: añadir o quitar del foco\nCtrl+arrastrar en el fondo: seleccionar con un recuadro\nDoble clic: centrar\nClic central: aviso\nArrastrar con botón derecho: medir\nClic derecho: rotar\nCtrl+clic derecho: rotar y espejar")}
   onwheel={alRueda}
   onpointerdown={alPresionar}
   onpointermove={alMover}
