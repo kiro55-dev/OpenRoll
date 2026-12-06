@@ -622,7 +622,7 @@ mod tests {
     use crate::tablero_general::modelos::Casilla;
 
     fn muro(x: u16, y: u16, vertical: bool) -> Muro {
-        Muro { borde: Borde { x, y, vertical }, color: [0, 0, 0, 255], grosor: 3, automatico: false, puerta: None, sobre_muro: false }
+        Muro { borde: Borde { x, y, vertical }, color: [0, 0, 0, 255], grosor: 3, automatico: false, puerta: None, sobre_muro: false, atras: false }
     }
 
     fn mapa_con(m: Mazmorra) -> Mapa {
@@ -921,7 +921,7 @@ mod tests_penumbra {
         let puerta = Borde { x: 7, y: 6, vertical: false };
         let muros: Vec<Muro> = bordes
             .into_iter()
-            .map(|b| Muro { borde: b, color: [0, 0, 0, 255], grosor: 3, automatico: true, puerta: (b == puerta).then_some(true), sobre_muro: false })
+            .map(|b| Muro { borde: b, color: [0, 0, 0, 255], grosor: 3, automatico: true, puerta: (b == puerta).then_some(true), sobre_muro: false, atras: false })
             .collect();
         let capa: Vec<Tramo> = suelo.iter().map(|&(x, y)| Tramo { y, x0: x, x1: x, v: 1 }).collect();
         let m = Mazmorra { suelo: capa.clone(), oscuro: capa, muros, luces: vec![Luz { x: 7, y: 9, radio: 6 }], ..Default::default() };

@@ -27,6 +27,8 @@ export interface Muro {
   puerta?: boolean | null;
   /** La puerta se puso sobre un muro: al quitarla con Puertas vuelve a ser ese muro (si no, desaparece). */
   sobre_muro?: boolean;
+  /** Puerta cerrada: la hoja va arriba / a la izquierda de la línea (si no, abajo / a la derecha). */
+  atras?: boolean;
 }
 
 export interface Luz {
@@ -116,7 +118,7 @@ export interface CambioEstilo {
 export type EdicionMazmorra =
   | { Suelo: { casillas: Capa; color: [number, number, number, number] | null; muro: EstiloMuro } }
   | { Muros: { bordes: Borde[]; estilo: EstiloMuro | null } }
-  | { Puertas: { bordes: Borde[]; estilo: EstiloMuro; puerta: boolean } }
+  | { Puertas: { bordes: Borde[]; estilo: EstiloMuro; puerta: boolean; atras?: Borde[] } }
   | { Oscuridad: { casillas: Capa; oscuro: boolean } }
   | { Inicial: { casillas: Capa; visible: boolean } }
   | { Luces: { casillas: Casilla[]; radio: number | null } }
@@ -252,6 +254,11 @@ export function lineaRectaCasillas(a: Casilla, b: Casilla): Casilla[] {
  * Los bordes de un muro recto desde el punto `a` hasta el `b` (px del mapa): sobre la línea de la rejilla más cercana a `a`,
  * en el eje en el que más se ha movido el puntero. Solo los que caben en el mapa.
  */
+/** Si el puntero `p` (px del mapa) está del lado de arriba / izquierda de la línea de ese borde (donde sobresale la hoja de una puerta). */
+export function ladoAtras(r: RejillaTablero, b: Borde, p: { x: number; y: number }): boolean {
+  return b.vertical ? p.x < b.x * r.anchoCasilla : p.y < b.y * r.altoCasilla;
+}
+
 export function lineaRectaBordes(r: RejillaTablero, a: { x: number; y: number }, b: { x: number; y: number }): Borde[] {
   const [ax, ay] = [a.x / r.anchoCasilla, a.y / r.altoCasilla];
   const [bx, by] = [b.x / r.anchoCasilla, b.y / r.altoCasilla];
@@ -329,6 +336,8 @@ export interface TramoPuerta {
   grosor: number;
   /** El color de la hoja (el de sus bordes: es propio de la puerta, no el del muro). */
   color: Muro["color"];
+  /** La hoja cerrada va arriba / a la izquierda de la línea. */
+  atras: boolean;
 }
 
 export function tramosDePuertas(muros: readonly Muro[] | undefined): TramoPuerta[] {
@@ -340,17 +349,18 @@ export function tramosDePuertas(muros: readonly Muro[] | undefined): TramoPuerta
       pos: w.borde.vertical ? w.borde.y : w.borde.x,
       abierta: w.puerta === true,
       grosor: w.grosor,
-      color: w.color
+      color: w.color,
+      atras: w.atras === true
     }))
     .sort((a, b) => Number(a.vertical) - Number(b.vertical) || a.linea - b.linea || a.pos - b.pos);
   const tramos: TramoPuerta[] = [];
   for (const p of puertas) {
     const t = tramos[tramos.length - 1];
-    if (t && t.vertical === p.vertical && t.linea === p.linea && t.hasta + 1 === p.pos && t.abierta === p.abierta && t.color.join() === p.color.join()) {
+    if (t && t.vertical === p.vertical && t.linea === p.linea && t.hasta + 1 === p.pos && t.abierta === p.abierta && t.color.join() === p.color.join() && t.atras === p.atras) {
       t.hasta = p.pos;
       t.grosor = Math.max(t.grosor, p.grosor);
     } else {
-      tramos.push({ vertical: p.vertical, linea: p.linea, desde: p.pos, hasta: p.pos, abierta: p.abierta, grosor: p.grosor, color: p.color });
+      tramos.push({ vertical: p.vertical, linea: p.linea, desde: p.pos, hasta: p.pos, abierta: p.abierta, grosor: p.grosor, color: p.color, atras: p.atras });
     }
   }
   return tramos;

@@ -20,6 +20,7 @@ import {
   bordeMasCercano,
   bordeValido,
   bordesDentro,
+  ladoAtras,
   lineaRectaBordes,
   lineaRectaCasillas,
   capaDeCasillas,
@@ -88,6 +89,8 @@ interface Trazo {
   hasta: Casilla;
   casillas: Map<string, [number, number]>;
   bordes: Map<string, Borde>;
+  /** Claves de los bordes (con Puertas) que el ratón tenía por arriba / la izquierda al añadirlos: su hoja va de ese lado. */
+  atras: Set<string>;
   ultimoPunto: Punto;
   ultimaCasilla: Casilla | null;
   inicio: Punto;
@@ -103,6 +106,8 @@ export interface VistaTrazo {
   casillas: [number, number][];
   bordes: Borde[];
   rect: { desde: Casilla; hasta: Casilla } | null;
+  /** Con la herramienta Puertas: los bordes se dibujan desplazados como la hoja de una puerta (del lado del ratón, `atras` = arriba / izquierda). */
+  puertas?: { grosor: number; atras: Set<string> };
 }
 
 /** Lo que enseñan los controles de estilo: `null` = varios valores distintos; `false` en `ver` = ese control no se enseña. */
@@ -215,6 +220,7 @@ class ModoCreador {
       hasta: desde,
       casillas: new Map(),
       bordes: new Map(),
+      atras: new Set(),
       ultimoPunto: p,
       ultimaCasilla: null,
       inicio: p,
@@ -229,12 +235,26 @@ class ModoCreador {
       } else if (DE_BORDES.includes(h)) {
         // El primer clic vale aunque no se esté justo encima de la línea
         const b = bordeMasCercano(r, p.x, p.y);
-        if (b) t.bordes.set(claveBorde(b.borde), b.borde);
+        if (b) this.#anadirBorde(t, b.borde, p, r);
       }
     }
     this.#trazo = t;
     this.version++;
     return true;
+  }
+
+  /** Añade un borde al trazo y apunta de qué lado de su línea estaba el ratón (la hoja de la puerta sobresale de ese lado). */
+  #anadirBorde(t: Trazo, b: Borde, p: Punto, r: RejillaTablero) {
+    const k = claveBorde(b);
+    t.bordes.set(k, b);
+    if (ladoAtras(r, b, p)) t.atras.add(k);
+    else t.atras.delete(k);
+  }
+
+  /** Los bordes del trazo (o del rectángulo) cuya hoja va arriba / a la izquierda. Con un rectángulo, el lado donde está el ratón. */
+  #lados(t: Trazo, r: RejillaTablero, bordes: Borde[]): Set<string> {
+    if (!t.rect) return t.atras;
+    return new Set(bordes.filter((b) => ladoAtras(r, b, t.ultimoPunto)).map(claveBorde));
   }
 
   mover(p: Punto, r: RejillaTablero) {
@@ -254,7 +274,8 @@ class ModoCreador {
       const hasta = casillaMasCercana(r, p.x, p.y);
       t.casillas.clear();
       t.bordes.clear();
-      if (DE_BORDES.includes(t.herramienta)) for (const b of lineaRectaBordes(r, t.inicio, p)) t.bordes.set(claveBorde(b), b);
+      t.atras.clear();
+      if (DE_BORDES.includes(t.herramienta)) for (const b of lineaRectaBordes(r, t.inicio, p)) this.#anadirBorde(t, b, p, r);
       else for (const k of lineaRectaCasillas(t.desde, hasta)) t.casillas.set(claveCasilla(k.x, k.y), [k.x, k.y]);
       t.ultimoPunto = p;
       this.version++;
@@ -283,7 +304,7 @@ class ModoCreador {
         const q = { x: a.x + ((p.x - a.x) * i) / n, y: a.y + ((p.y - a.y) * i) / n };
         const b = bordeMasCercano(r, q.x, q.y, true);
         if (b && b.distancia <= TOLERANCIA_BORDE && !t.bordes.has(claveBorde(b.borde))) {
-          t.bordes.set(claveBorde(b.borde), b.borde);
+          this.#anadirBorde(t, b.borde, q, r);
           cambia = true;
         }
       }
@@ -346,7 +367,7 @@ class ModoCreador {
         if (!bordes.length) return null;
         if (t.herramienta === "muros") return { Muros: { bordes, estilo: poner ? this.estiloDeMuro : null } };
         // Al quitar la puerta el borde se queda como un muro del estilo de los muros
-        return { Puertas: { bordes, estilo: poner ? this.estiloDePuerta : this.estiloDeMuro, puerta: poner } };
+        return { Puertas: { bordes, estilo: poner ? this.estiloDePuerta : this.estiloDeMuro, puerta: poner, atras: bordes.filter((b) => this.#lados(t, r, bordes).has(claveBorde(b))) } };
       }
       default:
         return null;
@@ -514,17 +535,19 @@ class ModoCreador {
   // Lo que dibuja el tablero
   // ------------------------------------------------------------------
 
-  vistaTrazo(): VistaTrazo | null {
+  vistaTrazo(r?: RejillaTablero): VistaTrazo | null {
     const t = this.#trazo;
     if (!t || t.herramienta === "seleccion" && !t.rect) return null;
     const borrar = t.boton === 2;
+    let v: VistaTrazo;
     if (t.rect) {
       const rect = { desde: t.desde, hasta: t.hasta };
-      if (t.herramienta === "seleccion") return { borrar: false, casillas: [], bordes: [], rect };
-      if (DE_BORDES.includes(t.herramienta)) return { borrar, casillas: [], bordes: borrar ? bordesDentro(t.desde, t.hasta) : perimetro(t.desde, t.hasta), rect };
-      return { borrar, casillas: casillasDe(t.desde, t.hasta), bordes: [], rect };
-    }
-    return { borrar, casillas: [...t.casillas.values()], bordes: [...t.bordes.values()], rect: null };
+      if (DE_BORDES.includes(t.herramienta)) v = { borrar, casillas: [], bordes: borrar ? bordesDentro(t.desde, t.hasta) : perimetro(t.desde, t.hasta), rect };
+      else v = { borrar, casillas: t.herramienta === "seleccion" ? [] : casillasDe(t.desde, t.hasta), bordes: [], rect };
+      if (t.herramienta === "seleccion") v.borrar = false;
+    } else v = { borrar, casillas: [...t.casillas.values()], bordes: [...t.bordes.values()], rect: null };
+    if (t.herramienta === "puertas" && r) v.puertas = { grosor: this.estiloPuerta.grosor, atras: this.#lados(t, r, v.bordes) };
+    return v;
   }
 }
 

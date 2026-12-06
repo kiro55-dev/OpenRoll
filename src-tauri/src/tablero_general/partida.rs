@@ -2159,7 +2159,7 @@ mod tests_partidas {
         let suelo: Vec<Tramo> = (0..4).map(|y| Tramo { y, x0: 0, x1: 9, v: 1 }).collect();
         editar_mazmorra_en(1, &EdicionMazmorra::Suelo { casillas: suelo, color: Some([90, 90, 90, 255]), muro }, &state).unwrap();
         let puerta = Borde { x: 5, y: 2, vertical: true };
-        editar_mazmorra_en(1, &EdicionMazmorra::Puertas { bordes: vec![puerta], estilo: muro, puerta: true }, &state).unwrap();
+        editar_mazmorra_en(1, &EdicionMazmorra::Puertas { bordes: vec![puerta], estilo: muro, puerta: true, atras: vec![] }, &state).unwrap();
         let abierta = |s: &AppState| s.lock().mapas[0].mazmorra.as_ref().unwrap().muros.iter().find(|w| w.borde == puerta).unwrap().puerta;
         assert_eq!(abierta(&state), Some(false), "nace cerrada");
         // Lejos: sigue cerrada. Al lado (su borde derecho es la puerta): se abre sola, sea de quien sea la ficha

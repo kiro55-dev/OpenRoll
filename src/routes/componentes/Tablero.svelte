@@ -753,7 +753,7 @@
       jugador: comoJugador(),
       ver: modoCreador.ver,
       seleccion: creador ? modoCreador.seleccion : null,
-      trazo: creador ? modoCreador.vistaTrazo() : null
+      trazo: creador ? modoCreador.vistaTrazo(casillas) : null
     });
   }
 

@@ -71,10 +71,10 @@ function rellenarTramos(ctx: CanvasRenderingContext2D, cam: Camara, r: RejillaTa
   }
 }
 
-function trazarBorde(ctx: CanvasRenderingContext2D, cam: Camara, r: RejillaTablero, b: Borde) {
+function trazarBorde(ctx: CanvasRenderingContext2D, cam: Camara, r: RejillaTablero, b: Borde, dx = 0, dy = 0) {
   const [x0, y0, x1, y1] = extremosBorde(b);
-  ctx.moveTo(cam.x + x0 * r.anchoCasilla * cam.zoom, cam.y + y0 * r.altoCasilla * cam.zoom);
-  ctx.lineTo(cam.x + x1 * r.anchoCasilla * cam.zoom, cam.y + y1 * r.altoCasilla * cam.zoom);
+  ctx.moveTo(cam.x + x0 * r.anchoCasilla * cam.zoom + dx, cam.y + y0 * r.altoCasilla * cam.zoom + dy);
+  ctx.lineTo(cam.x + x1 * r.anchoCasilla * cam.zoom + dx, cam.y + y1 * r.altoCasilla * cam.zoom + dy);
 }
 
 /** Dentro de la rejilla actual (lo que queda fuera tras cambiarla no se dibuja). */
@@ -103,7 +103,7 @@ function dibujarPuerta(ctx: CanvasRenderingContext2D, cam: Camara, r: RejillaTab
   ctx.lineWidth = hoja;
   ctx.beginPath();
   if (!t.abierta) {
-    const desplazada = l + Math.max(2, ancho * 0.45);
+    const desplazada = l + (t.atras ? -1 : 1) * Math.max(2, ancho * 0.45);
     ctx.moveTo(...punto(ini, desplazada));
     ctx.lineTo(...punto(fin, desplazada));
     ctx.stroke();
@@ -215,7 +215,14 @@ export function dibujarMazmorra(ctx: CanvasRenderingContext2D, cam: Camara, r: R
     ctx.strokeStyle = t.borrar ? "rgba(239, 68, 68, 0.9)" : "rgba(34, 197, 94, 0.95)";
     ctx.lineWidth = 4;
     ctx.beginPath();
-    for (const b of t.bordes) if (dentro(r, b)) trazarBorde(ctx, cam, r, b);
+    // Las puertas sobresalen de la línea, del lado del ratón (también al borrarlas)
+    const desvio = t.puertas ? Math.max(2, anchoDe(t.puertas.grosor, cam) * 0.45) : 0;
+    for (const b of t.bordes) {
+      if (!dentro(r, b)) continue;
+      const d = (t.puertas?.atras.has(claveBorde(b)) ? -1 : 1) * desvio;
+      ctx.moveTo(0, 0);
+      trazarBorde(ctx, cam, r, b, b.vertical ? d : 0, b.vertical ? 0 : d);
+    }
     ctx.stroke();
     if (t.rect) {
       const x0 = Math.min(t.rect.desde.x, t.rect.hasta.x);

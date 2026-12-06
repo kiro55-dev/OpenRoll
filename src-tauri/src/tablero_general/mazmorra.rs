@@ -154,6 +154,10 @@ pub struct Muro {
     /// La puerta se puso sobre un muro que ya había: al quitarla (clic derecho con Puertas) vuelve a ser ese muro; si no, desaparece.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sobre_muro: bool,
+    /// Solo de una puerta cerrada: su hoja se dibuja en el lado de arriba / izquierda de la línea (si no, abajo / derecha). Es el lado
+    /// donde estaba el ratón al ponerla.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub atras: bool,
 }
 
 /// Una fuente de luz en una casilla: ilumina las casillas oscuras a `radio` metros = casillas (si las ve).
@@ -241,15 +245,19 @@ pub enum EdicionMazmorra {
     /// Pone muros con ese estilo (`None`: los quita).
     Muros { bordes: Vec<Borde>, estilo: Option<EstiloMuro> },
     /// Hace puertas de esos bordes (crea el muro si no lo hay) o, con `puerta: false`, las deja como muros.
-    Puertas { bordes: Vec<Borde>, estilo: EstiloMuro, puerta: bool },
+    /// `atras`: los bordes cuya hoja va en el lado de arriba / izquierda (el del ratón al ponerla).
+    Puertas { bordes: Vec<Borde>, estilo: EstiloMuro, puerta: bool, #[serde(default)] atras: Vec<Borde> },
     Oscuridad { casillas: Capa, oscuro: bool },
     Inicial { casillas: Capa, visible: bool },
     /// Pone una luz con ese radio en cada casilla (`None`: quita las luces de esas casillas).
     Luces { casillas: Vec<Casilla>, radio: Option<u16> },
     /// Cambia el estilo de lo seleccionado: el suelo de esas casillas, los muros de esos bordes y las luces de esas casillas.
     Estilo { casillas: Capa, bordes: Vec<Borde>, luces: Vec<Casilla>, cambio: CambioEstilo },
-    /// Borra lo seleccionado: el suelo (con sus muros automáticos, que salen con `muro`), los muros y las luces.
-    Borrar { casillas: Capa, bordes: Vec<Borde>, luces: Vec<Casilla>, muro: EstiloMuro },
+    /// Borra lo seleccionado: el suelo (con sus muros automáticos, que salen con `muro`), las casillas oscuras, los muros y las luces.
+    Borrar { casillas: Capa, #[serde(default)] oscuras: Capa, bordes: Vec<Borde>, luces: Vec<Casilla>, muro: EstiloMuro },
+    /// Mueve lo seleccionado `dx`, `dy` casillas (con su color, grosor, radio…). Los muros automáticos del suelo se recalculan
+    /// (con `muro`); si algo cayera fuera del mapa es un error.
+    Mover { casillas: Capa, oscuras: Capa, bordes: Vec<Borde>, luces: Vec<Casilla>, dx: i32, dy: i32, muro: EstiloMuro },
     /// Lo que no es mazmorra se ve negro (o vuelve a verse).
     OcultarFuera(bool),
     /// Los jugadores olvidan lo explorado (vuelven a ver solo la zona inicial y lo que ven ahora).
@@ -556,7 +564,7 @@ fn resolver_suelo(r: Rejilla, m: &Mazmorra, casillas: &[Tramo], color: Option<[u
             let contorno = es_suelo(a) != es_suelo(z);
             match muros.get(&b) {
                 None if contorno => {
-                    muros_poner.insert(b, Muro { borde: b, color: opaco(muro.color), grosor: muro.grosor, automatico: true, puerta: None, sobre_muro: false });
+                    muros_poner.insert(b, Muro { borde: b, color: opaco(muro.color), grosor: muro.grosor, automatico: true, puerta: None, sobre_muro: false, atras: false });
                 }
                 Some(w) if !contorno && w.automatico => {
                     muros_quitar.insert(b);
@@ -601,7 +609,7 @@ pub fn resolver(mapa: &Mapa, edicion: &EdicionMazmorra) -> Result<CambiosMazmorr
                 match (estilo, muros.get(b)) {
                     (Some(e), hay) => {
                         validar_estilo_muro(e)?;
-                        let nuevo = Muro { borde: *b, color: opaco(e.color), grosor: e.grosor, automatico: false, puerta: None, sobre_muro: false };
+                        let nuevo = Muro { borde: *b, color: opaco(e.color), grosor: e.grosor, automatico: false, puerta: None, sobre_muro: false, atras: false };
                         if hay.is_none_or(|w| **w != nuevo) {
                             poner.insert(*b, nuevo);
                         }
@@ -615,17 +623,17 @@ pub fn resolver(mapa: &Mapa, edicion: &EdicionMazmorra) -> Result<CambiosMazmorr
             c.muros_poner = poner.into_values().collect();
             c.muros_quitar = quitar.into_iter().collect();
         }
-        EdicionMazmorra::Puertas { bordes, estilo, puerta } => {
+        EdicionMazmorra::Puertas { bordes, estilo, puerta, atras } => {
             validar_bordes(r, bordes)?;
             validar_estilo_muro(estilo)?;
             let mut poner = BTreeMap::new();
             let mut quitar = BTreeSet::new();
             for b in bordes {
                 let nuevo = match (muros.get(b), puerta) {
-                    (Some(w), true) if w.puerta.is_none() => Muro { color: opaco(estilo.color), grosor: estilo.grosor, automatico: false, puerta: Some(false), sobre_muro: true, ..(*w).clone() },
-                    (None, true) => Muro { borde: *b, color: opaco(estilo.color), grosor: estilo.grosor, automatico: false, puerta: Some(false), sobre_muro: false },
+                    (Some(w), true) if w.puerta.is_none() => Muro { color: opaco(estilo.color), grosor: estilo.grosor, automatico: false, puerta: Some(false), sobre_muro: true, atras: atras.contains(b), ..(*w).clone() },
+                    (None, true) => Muro { borde: *b, color: opaco(estilo.color), grosor: estilo.grosor, automatico: false, puerta: Some(false), sobre_muro: false, atras: atras.contains(b) },
                     // Quitar la puerta: si estaba sobre un muro vuelve a ser ese muro; si se hizo directamente, desaparece
-                    (Some(w), false) if w.puerta.is_some() && w.sobre_muro => Muro { color: opaco(estilo.color), grosor: estilo.grosor, automatico: false, puerta: None, sobre_muro: false, ..(*w).clone() },
+                    (Some(w), false) if w.puerta.is_some() && w.sobre_muro => Muro { color: opaco(estilo.color), grosor: estilo.grosor, automatico: false, puerta: None, sobre_muro: false, atras: false, ..(*w).clone() },
                     (Some(w), false) if w.puerta.is_some() => {
                         quitar.insert(*b);
                         continue;
@@ -706,12 +714,14 @@ pub fn resolver(mapa: &Mapa, edicion: &EdicionMazmorra) -> Result<CambiosMazmorr
                 c.luces_poner = m.luces.iter().filter(|l| unicas.contains(&(l.x, l.y)) && l.radio != radio).map(|l| Luz { radio, ..*l }).collect();
             }
         }
-        EdicionMazmorra::Borrar { casillas, bordes, luces, muro } => {
+        EdicionMazmorra::Borrar { casillas, oscuras, bordes, luces, muro } => {
             validar_casillas(r, casillas)?;
+            validar_casillas(r, oscuras)?;
             validar_bordes(r, bordes)?;
             validar_puntos(r, luces)?;
             validar_estilo_muro(muro)?;
             resolver_suelo(r, &m, casillas, None, muro, &mut c);
+            (_, c.oscuro_quitar) = cambiar_capa(&m.oscuro, oscuras, None);
             // Los muros elegidos se van aunque el borrado del suelo los hubiera puesto
             let elegidos: BTreeSet<Borde> = bordes.iter().copied().filter(|b| muros.contains_key(b)).collect();
             c.muros_poner.retain(|w| !bordes.contains(&w.borde));
@@ -720,6 +730,14 @@ pub fn resolver(mapa: &Mapa, edicion: &EdicionMazmorra) -> Result<CambiosMazmorr
             c.muros_quitar = quitar.into_iter().collect();
             let unicas: BTreeSet<(u16, u16)> = luces.iter().map(|c| (c.x, c.y)).collect();
             c.luces_quitar = m.luces.iter().filter(|l| unicas.contains(&(l.x, l.y))).map(|l| Casilla { x: l.x, y: l.y }).collect();
+        }
+        EdicionMazmorra::Mover { casillas, oscuras, bordes, luces, dx, dy, muro } => {
+            validar_casillas(r, casillas)?;
+            validar_casillas(r, oscuras)?;
+            validar_bordes(r, bordes)?;
+            validar_puntos(r, luces)?;
+            validar_estilo_muro(muro)?;
+            c = resolver_mover(mapa, r, casillas, oscuras, bordes, luces, (*dx, *dy), muro)?;
         }
         EdicionMazmorra::OcultarFuera(ocultar) => {
             if *ocultar != m.ocultar_fuera {
@@ -741,6 +759,139 @@ pub fn resolver(mapa: &Mapa, edicion: &EdicionMazmorra) -> Result<CambiosMazmorr
         }
     }
     Ok(c)
+}
+
+/// Lo que hay que cambiar para pasar de `antes` a `despues` (capas, muros y luces; no `ocultar_fuera`).
+fn diferencia(antes: &Mazmorra, despues: &Mazmorra) -> CambiosMazmorra {
+    let mut c = CambiosMazmorra::default();
+    let capa = |a: &[Tramo], d: &[Tramo]| -> (Capa, Capa) {
+        let (a, d) = (densa(a), densa(d));
+        let poner: CapaDensa = d.iter().filter(|(k, v)| a.get(k) != Some(v)).map(|(k, v)| (*k, *v)).collect();
+        let quitar: CapaDensa = a.keys().filter(|k| !d.contains_key(k)).map(|k| (*k, 1)).collect();
+        (de_densa(&poner), de_densa(&quitar))
+    };
+    (c.suelo_poner, c.suelo_quitar) = capa(&antes.suelo, &despues.suelo);
+    (c.oscuro_poner, c.oscuro_quitar) = capa(&antes.oscuro, &despues.oscuro);
+    (c.inicial_poner, c.inicial_quitar) = capa(&antes.inicial, &despues.inicial);
+    (c.explorado_poner, c.explorado_quitar) = capa(&antes.explorado, &despues.explorado);
+    let viejos: HashMap<Borde, &Muro> = antes.muros.iter().map(|w| (w.borde, w)).collect();
+    let nuevos: HashMap<Borde, &Muro> = despues.muros.iter().map(|w| (w.borde, w)).collect();
+    c.muros_poner = despues.muros.iter().filter(|w| viejos.get(&w.borde) != Some(w)).cloned().collect();
+    c.muros_quitar = antes.muros.iter().filter(|w| !nuevos.contains_key(&w.borde)).map(|w| w.borde).collect();
+    let viejas: HashMap<(u16, u16), &Luz> = antes.luces.iter().map(|l| ((l.x, l.y), l)).collect();
+    let nuevas: HashSet<(u16, u16)> = despues.luces.iter().map(|l| (l.x, l.y)).collect();
+    c.luces_poner = despues.luces.iter().filter(|l| viejas.get(&(l.x, l.y)) != Some(l)).copied().collect();
+    c.luces_quitar = antes.luces.iter().filter(|l| !nuevas.contains(&(l.x, l.y))).map(|l| Casilla { x: l.x, y: l.y }).collect();
+    c
+}
+
+/// Mueve lo elegido `(dx, dy)` casillas: se aplica sobre una copia del mapa y se devuelve la diferencia, así lo que Rust guarda son
+/// cambios explícitos como en cualquier otra edición (y se deshace con `inverso`).
+#[allow(clippy::too_many_arguments)]
+fn resolver_mover(
+    mapa: &Mapa,
+    r: Rejilla,
+    casillas: &[Tramo],
+    oscuras: &[Tramo],
+    bordes: &[Borde],
+    luces: &[Casilla],
+    (dx, dy): (i32, i32),
+    muro: &EstiloMuro,
+) -> Result<CambiosMazmorra, String> {
+    if dx == 0 && dy == 0 {
+        return Ok(CambiosMazmorra::default());
+    }
+    let fuera = || "Eso se saldría del mapa".to_string();
+    let mover = |x: u16, y: u16| -> Result<(u16, u16), String> {
+        let (nx, ny) = (i32::from(x) + dx, i32::from(y) + dy);
+        if nx < 0 || ny < 0 || nx >= i32::from(r.columnas) || ny >= i32::from(r.filas) {
+            return Err(fuera());
+        }
+        Ok((nx as u16, ny as u16))
+    };
+    let mover_borde = |b: Borde| -> Result<Borde, String> {
+        let (nx, ny) = (i32::from(b.x) + dx, i32::from(b.y) + dy);
+        if nx < 0 || ny < 0 || nx > i32::from(u16::MAX) || ny > i32::from(u16::MAX) {
+            return Err(fuera());
+        }
+        let n = Borde { x: nx as u16, y: ny as u16, vertical: b.vertical };
+        if borde_valido(r, n) { Ok(n) } else { Err(fuera()) }
+    };
+    let antes = mapa.mazmorra.clone().unwrap_or_default();
+    let mut p = mapa.clone();
+    let aplicar_edicion = |p: &mut Mapa, e: EdicionMazmorra| -> Result<(), String> {
+        let c = resolver(p, &e)?;
+        aplicar(p, &c);
+        Ok(())
+    };
+
+    // Lo que se lleva
+    let suelo = densa(&antes.suelo);
+    let inicial = densa(&antes.inicial);
+    let mut con_color: BTreeMap<u32, CapaDensa> = BTreeMap::new();
+    let mut viejas = CapaDensa::new();
+    let mut iniciales_nuevas = CapaDensa::new();
+    for (x, y) in casillas_de(casillas) {
+        if let Some(&v) = suelo.get(&(y, x)) {
+            let (nx, ny) = mover(x, y)?;
+            viejas.insert((y, x), 0);
+            con_color.entry(v).or_default().insert((ny, nx), 0);
+            if inicial.contains_key(&(y, x)) {
+                iniciales_nuevas.insert((ny, nx), 1);
+            }
+        }
+    }
+    let muros_movidos: Vec<Muro> = {
+        let elegidos: HashSet<Borde> = bordes.iter().copied().collect();
+        let mut v = Vec::new();
+        for w in antes.muros.iter().filter(|w| elegidos.contains(&w.borde)) {
+            v.push(Muro { borde: mover_borde(w.borde)?, automatico: false, ..w.clone() });
+        }
+        v
+    };
+    let oscuras_viejas: Vec<(u16, u16)> = casillas_de(oscuras).filter(|&(x, y)| antes.oscuro.iter().any(|t| t.y == y && t.x0 <= x && x <= t.x1)).collect();
+    let mut oscuras_nuevas = Vec::new();
+    for &(x, y) in &oscuras_viejas {
+        oscuras_nuevas.push(mover(x, y)?);
+    }
+    let unicas: HashSet<(u16, u16)> = luces.iter().map(|c| (c.x, c.y)).collect();
+    let luces_movidas: Vec<Luz> = {
+        let mut v = Vec::new();
+        for l in antes.luces.iter().filter(|l| unicas.contains(&(l.x, l.y))) {
+            let (nx, ny) = mover(l.x, l.y)?;
+            v.push(Luz { x: nx, y: ny, ..*l });
+        }
+        v
+    };
+
+    // 1. Los muros elegidos se van de su sitio; el suelo se quita (sus muros automáticos se ajustan) y se pone en el nuevo, color a color
+    if !bordes.is_empty() {
+        aplicar_edicion(&mut p, EdicionMazmorra::Muros { bordes: bordes.to_vec(), estilo: None })?;
+    }
+    if !viejas.is_empty() {
+        aplicar_edicion(&mut p, EdicionMazmorra::Suelo { casillas: de_densa(&viejas), color: None, muro: muro.clone() })?;
+        for (v, celdas) in &con_color {
+            aplicar_edicion(&mut p, EdicionMazmorra::Suelo { casillas: de_densa(celdas), color: Some(desempaquetar(*v)), muro: muro.clone() })?;
+        }
+    }
+    let mut m = p.mazmorra.take().unwrap_or_default();
+    // La zona inicial acompaña al suelo
+    aplicar_capa(&mut m.inicial, &de_densa(&iniciales_nuevas), &[]);
+    // 2. Muros (y puertas) en su sitio nuevo: mandan sobre lo que hubiera
+    let nuevos: HashSet<Borde> = muros_movidos.iter().map(|w| w.borde).collect();
+    m.muros.retain(|w| !nuevos.contains(&w.borde));
+    m.muros.extend(muros_movidos);
+    m.muros.sort_by_key(|w| w.borde);
+    // 3. Oscuridad y luces
+    let quitar: CapaDensa = oscuras_viejas.iter().map(|&(x, y)| ((y, x), 1)).collect();
+    let poner: CapaDensa = oscuras_nuevas.iter().map(|&(x, y)| ((y, x), 1)).collect();
+    aplicar_capa(&mut m.oscuro, &de_densa(&poner), &de_densa(&quitar));
+    m.luces.retain(|l| !unicas.contains(&(l.x, l.y)));
+    let ocupadas: HashSet<(u16, u16)> = luces_movidas.iter().map(|l| (l.x, l.y)).collect();
+    m.luces.retain(|l| !ocupadas.contains(&(l.x, l.y)));
+    m.luces.extend(luces_movidas);
+    m.luces.sort_by_key(|l| (l.y, l.x));
+    Ok(diferencia(&antes, &m))
 }
 
 /// La puerta que hay en ese borde (con las que van seguidas a ella) y si queda abierta tras alternarla.
@@ -850,12 +1001,20 @@ mod tests {
         let b = Borde { x: 3, y: 6, vertical: true };
         let azul = EstiloMuro { color: [14, 165, 233, 255], grosor: 3 };
         editar(&mut m, EdicionMazmorra::Muros { bordes: vec![b], estilo: Some(MURO) });
-        editar(&mut m, EdicionMazmorra::Puertas { bordes: vec![b], estilo: azul, puerta: true });
+        editar(&mut m, EdicionMazmorra::Puertas { bordes: vec![b], estilo: azul, puerta: true, atras: vec![] });
         let w = muro_en(&m, b).unwrap();
         assert_eq!((w.color, w.grosor, w.puerta), ([14, 165, 233, 255], 3, Some(false)));
-        editar(&mut m, EdicionMazmorra::Puertas { bordes: vec![b], estilo: MURO, puerta: false });
+        editar(&mut m, EdicionMazmorra::Puertas { bordes: vec![b], estilo: MURO, puerta: false, atras: vec![] });
         let w = muro_en(&m, b).unwrap();
         assert_eq!((w.color, w.puerta), (opaco(MURO.color), None), "estaba sobre un muro: vuelve a serlo");
+    }
+
+    #[test]
+    fn la_hoja_de_la_puerta_va_en_el_lado_pedido() {
+        let mut m = mapa();
+        let (a, b) = (Borde { x: 3, y: 6, vertical: true }, Borde { x: 3, y: 7, vertical: true });
+        editar(&mut m, EdicionMazmorra::Puertas { bordes: vec![a, b], estilo: MURO, puerta: true, atras: vec![b] });
+        assert!(!muro_en(&m, a).unwrap().atras && muro_en(&m, b).unwrap().atras);
     }
 
     #[test]
@@ -863,9 +1022,9 @@ mod tests {
         let mut m = mapa();
         let (sobre, directa) = (Borde { x: 3, y: 6, vertical: true }, Borde { x: 3, y: 7, vertical: true });
         editar(&mut m, EdicionMazmorra::Muros { bordes: vec![sobre], estilo: Some(MURO) });
-        editar(&mut m, EdicionMazmorra::Puertas { bordes: vec![sobre, directa], estilo: MURO, puerta: true });
+        editar(&mut m, EdicionMazmorra::Puertas { bordes: vec![sobre, directa], estilo: MURO, puerta: true, atras: vec![] });
         assert!(muro_en(&m, sobre).unwrap().sobre_muro && !muro_en(&m, directa).unwrap().sobre_muro);
-        editar(&mut m, EdicionMazmorra::Puertas { bordes: vec![sobre, directa], estilo: MURO, puerta: false });
+        editar(&mut m, EdicionMazmorra::Puertas { bordes: vec![sobre, directa], estilo: MURO, puerta: false, atras: vec![] });
         assert_eq!(muro_en(&m, sobre).unwrap().puerta, None, "vuelve a ser un muro");
         assert!(!muro_en(&m, sobre).unwrap().sobre_muro);
         assert!(muro_en(&m, directa).is_none(), "la creada directamente desaparece");
@@ -875,9 +1034,9 @@ mod tests {
     fn las_puertas_seguidas_son_una_y_se_abren_juntas() {
         let mut m = mapa();
         let tres: Vec<Borde> = (2..5).map(|y| Borde { x: 3, y, vertical: true }).collect();
-        editar(&mut m, EdicionMazmorra::Puertas { bordes: tres.clone(), estilo: MURO, puerta: true });
+        editar(&mut m, EdicionMazmorra::Puertas { bordes: tres.clone(), estilo: MURO, puerta: true, atras: vec![] });
         // Una suelta más allá, no seguida
-        editar(&mut m, EdicionMazmorra::Puertas { bordes: vec![Borde { x: 3, y: 6, vertical: true }], estilo: MURO, puerta: true });
+        editar(&mut m, EdicionMazmorra::Puertas { bordes: vec![Borde { x: 3, y: 6, vertical: true }], estilo: MURO, puerta: true, atras: vec![] });
         let maz = m.mazmorra.clone().unwrap();
         assert_eq!(grupo_puerta(&maz, tres[1]), tres);
         let (grupo, abierta) = resolver_puerta(&m, tres[0]).unwrap();
@@ -887,7 +1046,7 @@ mod tests {
         assert!(tres.iter().all(|b| maz.muros.iter().any(|w| w.borde == *b && w.puerta == Some(true))));
         assert!(maz.muros.iter().any(|w| w.borde.y == 6 && w.puerta == Some(false)));
         // Quitarla: se hizo directamente, así que el borde queda vacío
-        editar(&mut m, EdicionMazmorra::Puertas { bordes: vec![tres[0]], estilo: MURO, puerta: false });
+        editar(&mut m, EdicionMazmorra::Puertas { bordes: vec![tres[0]], estilo: MURO, puerta: false, atras: vec![] });
         assert!(muro_en(&m, tres[0]).is_none());
         assert!(resolver_puerta(&m, Borde { x: 0, y: 0, vertical: false }).is_err());
     }
@@ -942,7 +1101,7 @@ mod tests {
         editar(&mut m, EdicionMazmorra::Muros { bordes: vec![suelto], estilo: Some(translucido) });
         assert_eq!(muro_en(&m, suelto).unwrap().color[3], 255, "a mano");
         let puerta = Borde { x: 6, y: 5, vertical: true };
-        editar(&mut m, EdicionMazmorra::Puertas { bordes: vec![puerta], estilo: translucido, puerta: true });
+        editar(&mut m, EdicionMazmorra::Puertas { bordes: vec![puerta], estilo: translucido, puerta: true, atras: vec![] });
         assert_eq!(muro_en(&m, puerta).unwrap().color[3], 255, "puerta");
         // La opacidad de una selección con suelo y muros solo cambia el suelo
         let cambio = CambioEstilo { color: Some([200, 0, 0]), opacidad: Some(40), ..Default::default() };

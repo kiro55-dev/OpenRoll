@@ -960,7 +960,7 @@ mod tests {
     fn un_jugador_solo_abre_las_puertas_que_ve() {
         use crate::tablero_general::mazmorra::{Borde, Mazmorra, Muro};
         let muro = |x: u16, y: u16, puerta: Option<bool>| Muro {
-            borde: Borde { x, y, vertical: true }, color: [0, 0, 0, 255], grosor: 3, automatico: false, puerta, sobre_muro: false,
+            borde: Borde { x, y, vertical: true }, color: [0, 0, 0, 255], grosor: 3, automatico: false, puerta, sobre_muro: false, atras: false,
         };
         let mut e = estado();
         // Las fichas están en (1, 1). Pared en x = 3 con una puerta en la fila 1, y otra pared en x = 6 con puerta en la fila 1
