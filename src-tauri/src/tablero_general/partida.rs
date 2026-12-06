@@ -78,8 +78,6 @@ pub(crate) fn registrar(est: &mut EstadoPartida, almacen: &Almacen, delta: Delta
     let turnos = macros::vigilar_turnos(est).then(|| macros::turnos(est));
     // Si puede cambiar lo que ven las fichas de los jugadores (mazmorras): se recalcula y se registra lo que descubren
     let vision = crate::tablero_general::vision::afecta(&delta);
-    // Una ficha que se pone al lado de una puerta cerrada la abre: dónde estaba antes (para saber si se ha movido)
-    let movida = crate::tablero_general::vision::instancia_que_cambia(&delta).map(|id| (id, crate::tablero_general::vision::sitio_de(est, id)));
 
     match est.registrar(almacen, delta) {
         Ok(()) => {
@@ -91,11 +89,6 @@ pub(crate) fn registrar(est: &mut EstadoPartida, almacen: &Almacen, delta: Delta
             }
             if let Some(turnos) = turnos {
                 macros::tras_cambio_de_turno(est, almacen, &turnos);
-            }
-            if let Some((id, antes)) = movida {
-                for (id_mapa, bordes) in crate::tablero_general::vision::puertas_que_abre(est, id, antes) {
-                    registrar(est, almacen, DeltaPartida::PuertaAlternada { id_mapa, bordes, abierta: true });
-                }
             }
             if vision {
                 crate::tablero_general::vision::recalcular_todo(est);
@@ -1334,15 +1327,33 @@ fn pasar_por_el_historial(state: &AppState, deshaciendo: bool) -> Result<Option<
     }
 }
 
-/// Abre o cierra la puerta de ese borde (con todos los bordes de puerta seguidos a él). Devuelve el mapa como queda.
+/// Abre o cierra la puerta de ese borde (con todos los bordes de puerta seguidos a él). Devuelve el mapa como queda. Si la puerta tiene
+/// CANDADO, el host (este comando) solo se lo quita: queda cerrada y como una puerta normal; un jugador nunca la abre ni la desbloquea
+/// (`alternar_puerta_de_jugador_en`).
 #[tauri::command]
 pub fn alternar_puerta(id_mapa: u16, borde: Borde, state: State<'_, AppState>) -> Result<Mapa, String> {
     alternar_puerta_en(id_mapa, borde, &state)
 }
 
 pub fn alternar_puerta_en(id_mapa: u16, borde: Borde, state: &AppState) -> Result<Mapa, String> {
+    alternar_puerta_con(id_mapa, borde, true, state)
+}
+
+/// Lo que ejecuta el host cuando un JUGADOR pide abrir o cerrar una puerta: con candado es un error, no un desbloqueo.
+pub fn alternar_puerta_de_jugador_en(id_mapa: u16, borde: Borde, state: &AppState) -> Result<Mapa, String> {
+    alternar_puerta_con(id_mapa, borde, false, state)
+}
+
+fn alternar_puerta_con(id_mapa: u16, borde: Borde, puede_desbloquear: bool, state: &AppState) -> Result<Mapa, String> {
     let mut est = state.lock();
     let mapa = est.mapas.iter().find(|m| m.id == id_mapa).ok_or("Ese mapa no existe")?;
+    if puede_desbloquear && mazmorra::tiene_candado(mapa, borde) {
+        let cambios = mazmorra::resolver(mapa, &EdicionMazmorra::Candado { bordes: vec![borde], candado: false })?;
+        if !cambios.vacio() {
+            registrar(&mut est, &state.almacen, DeltaPartida::MazmorraCambiada { id_mapa, cambios });
+        }
+        return est.mapas.iter().find(|m| m.id == id_mapa).cloned().ok_or_else(|| "Ese mapa no existe".into());
+    }
     let (bordes, abierta) = mazmorra::resolver_puerta(mapa, borde)?;
     registrar(&mut est, &state.almacen, DeltaPartida::PuertaAlternada { id_mapa, bordes, abierta });
     est.mapas.iter().find(|m| m.id == id_mapa).cloned().ok_or_else(|| "Ese mapa no existe".into())
@@ -2231,10 +2242,10 @@ mod tests_partidas {
     }
 
     #[test]
-    fn mover_una_ficha_al_lado_de_una_puerta_cerrada_la_abre() {
+    fn una_ficha_al_lado_de_una_puerta_ya_no_la_abre_y_el_candado_solo_lo_quita_el_host() {
         use crate::tablero_general::instancias::Destino;
         use crate::tablero_general::mazmorra::{Borde, EdicionMazmorra, EstiloMuro, Tramo};
-        let state = estado_en_a("puerta_sola");
+        let state = estado_en_a("puerta_candado");
         ficha_con_instancias(&state);
         let mapa = Mapa {
             id: 1, id_zona: 1, nombre: "1".into(), url_imagen_fondo: None, ancho: 1000, alto: 1000, rejilla: 50,
@@ -2244,21 +2255,42 @@ mod tests_partidas {
         let muro = EstiloMuro { color: [0, 0, 0, 255], grosor: 3 };
         let suelo: Vec<Tramo> = (0..4).map(|y| Tramo { y, x0: 0, x1: 9, v: 1 }).collect();
         editar_mazmorra_en(1, &EdicionMazmorra::Suelo { casillas: suelo, color: Some([90, 90, 90, 255]), muro }, &state).unwrap();
-        let puerta = Borde { x: 5, y: 2, vertical: true };
-        editar_mazmorra_en(1, &EdicionMazmorra::Puertas { bordes: vec![puerta], estilo: muro, puerta: true, atras: vec![] }, &state).unwrap();
-        let abierta = |s: &AppState| s.lock().mapas[0].mazmorra.as_ref().unwrap().muros.iter().find(|w| w.borde == puerta).unwrap().puerta;
-        assert_eq!(abierta(&state), Some(false), "nace cerrada");
-        // Lejos: sigue cerrada. Al lado (su borde derecho es la puerta): se abre sola, sea de quien sea la ficha
-        mover_instancia_en(1, Some(Destino { id_mapa: 1, casilla: Some(Casilla { x: 1, y: 2 }) }), &state).unwrap();
-        assert_eq!(abierta(&state), Some(false));
+        let (puerta, vecina) = (Borde { x: 5, y: 2, vertical: true }, Borde { x: 5, y: 3, vertical: true });
+        editar_mazmorra_en(1, &EdicionMazmorra::Puertas { bordes: vec![puerta, vecina], estilo: muro, puerta: true, atras: vec![] }, &state).unwrap();
+        let muro_de = |s: &AppState, b: Borde| s.lock().mapas[0].mazmorra.as_ref().unwrap().muros.iter().find(|w| w.borde == b).unwrap().clone();
+        assert_eq!(muro_de(&state, puerta).puerta, Some(false), "nace cerrada");
+        // Una ficha puesta al lado (su borde derecho es la puerta) YA NO la abre
         mover_instancia_en(1, Some(Destino { id_mapa: 1, casilla: Some(Casilla { x: 4, y: 2 }) }), &state).unwrap();
-        assert_eq!(abierta(&state), Some(true));
-        // Se puede volver a cerrar con la ficha al lado: espejarla o girarla (1×1: ocupa lo mismo) no la vuelve a abrir
+        assert_eq!(muro_de(&state, puerta).puerta, Some(false));
+        // Se abre a mano
         alternar_puerta_en(1, puerta, &state).unwrap();
-        assert_eq!(abierta(&state), Some(false));
-        espejar_instancia_en(1, &state).unwrap();
-        rotar_instancia_en(1, &state).unwrap();
-        assert_eq!(abierta(&state), Some(false), "no se ha movido");
+        assert_eq!(muro_de(&state, puerta).puerta, Some(true));
+        // Candado: a la puerta entera (los dos bordes), y la cierra
+        editar_mazmorra_en(1, &EdicionMazmorra::Candado { bordes: vec![puerta], candado: true }, &state).unwrap();
+        for b in [puerta, vecina] {
+            let w = muro_de(&state, b);
+            assert!(w.candado && w.puerta == Some(false), "{b:?}");
+        }
+        // Un jugador no la abre (ni la desbloquea); el host solo le quita el candado
+        assert!(alternar_puerta_de_jugador_en(1, puerta, &state).unwrap_err().contains("candado"));
+        assert!(muro_de(&state, puerta).candado);
+        alternar_puerta_en(1, puerta, &state).unwrap();
+        for b in [puerta, vecina] {
+            let w = muro_de(&state, b);
+            assert!(!w.candado && w.puerta == Some(false), "queda cerrada y normal: {b:?}");
+        }
+        // Y ya la abre cualquiera
+        alternar_puerta_de_jugador_en(1, puerta, &state).unwrap();
+        assert_eq!(muro_de(&state, puerta).puerta, Some(true));
+        // Poner el candado se puede deshacer y rehacer (Ctrl+Z del modo creador)
+        editar_mazmorra_en(1, &EdicionMazmorra::Candado { bordes: vec![vecina], candado: true }, &state).unwrap();
+        assert!(muro_de(&state, puerta).candado);
+        deshacer_mazmorra_en(&state).unwrap();
+        let w = muro_de(&state, puerta);
+        assert!(!w.candado && w.puerta == Some(true), "vuelve a estar abierta y sin candado");
+        // Sin cambio no hay delta ni error; una puerta que no existe se ignora
+        editar_mazmorra_en(1, &EdicionMazmorra::Candado { bordes: vec![puerta], candado: false }, &state).unwrap();
+        editar_mazmorra_en(1, &EdicionMazmorra::Candado { bordes: vec![Borde { x: 1, y: 1, vertical: false }], candado: true }, &state).unwrap();
     }
 
     #[test]

@@ -418,63 +418,6 @@ pub fn en_lo_descubierto(est: &EstadoPartida, inst: &Instancia) -> bool {
         })
 }
 
-/// Dónde está una instancia (para saber si se ha MOVIDO con un delta): mapa, casilla y lados del cuerpo (girar una ficha
-/// cuadrada no la mueve).
-pub type Sitio = (Option<u16>, Coordenada, (u16, u16));
-
-fn sitio(i: &Instancia) -> Sitio {
-    (i.id_mapa, i.coordenadas, lados_instancia(i))
-}
-
-pub fn sitio_de(est: &EstadoPartida, id_instancia: u16) -> Option<Sitio> {
-    est.instancias_activas.iter().find(|i| i.id_instancia == id_instancia).map(sitio)
-}
-
-/// La instancia que un delta puede poner en otro sitio (la que llega o la que cambia).
-pub fn instancia_que_cambia(delta: &DeltaPartida) -> Option<u16> {
-    match delta {
-        DeltaPartida::InstanciaCreada(i) | DeltaPartida::InstanciaModificada(i) => Some(i.id_instancia),
-        _ => None,
-    }
-}
-
-/// Las puertas CERRADAS que abre una instancia al ponerse a su lado: si tras el delta está en otro sitio que `antes` (llega,
-/// cambia de casilla o de mapa, o gira y ocupa otras casillas), está puesta, no oculta, y un lado de su cuerpo es una puerta cerrada, esa puerta (entera)
-/// se abre. Cualquier ficha, del host o de un jugador. Cada grupo una vez: `(mapa, bordes)`.
-pub fn puertas_que_abre(est: &EstadoPartida, id_instancia: u16, antes: Option<Sitio>) -> Vec<(u16, Vec<Borde>)> {
-    let Some(inst) = est.instancias_activas.iter().find(|i| i.id_instancia == id_instancia) else { return vec![] };
-    if inst.oculto || antes == Some(sitio(inst)) {
-        return vec![];
-    }
-    let (Some(id_mapa), Coordenada::Casilla(c)) = (inst.id_mapa, inst.coordenadas) else { return vec![] };
-    let Some(m) = est.mapas.iter().find(|m| m.id == id_mapa).and_then(|m| m.mazmorra.as_ref()) else { return vec![] };
-    let cerradas: HashSet<Borde> = m.muros.iter().filter(|w| w.puerta == Some(false)).map(|w| w.borde).collect();
-    if cerradas.is_empty() {
-        return vec![];
-    }
-    let (x0, y0, x1, y1) = rectangulo(c, lados_instancia(inst));
-    let a_u16 = |v: i32| u16::try_from(v).ok();
-    let mut lados = vec![];
-    for x in x0..=x1 {
-        lados.extend(a_u16(x).zip(a_u16(y0)).map(|(x, y)| Borde { x, y, vertical: false }));
-        lados.extend(a_u16(x).zip(a_u16(y1 + 1)).map(|(x, y)| Borde { x, y, vertical: false }));
-    }
-    for y in y0..=y1 {
-        lados.extend(a_u16(x0).zip(a_u16(y)).map(|(x, y)| Borde { x, y, vertical: true }));
-        lados.extend(a_u16(x1 + 1).zip(a_u16(y)).map(|(x, y)| Borde { x, y, vertical: true }));
-    }
-    let mut vistos: HashSet<Borde> = HashSet::new();
-    let mut grupos = vec![];
-    for b in lados {
-        if cerradas.contains(&b) && !vistos.contains(&b) {
-            let grupo = mazmorra::grupo_puerta(m, b);
-            vistos.extend(grupo.iter().copied());
-            grupos.push((id_mapa, grupo));
-        }
-    }
-    grupos
-}
-
 pub fn afecta(delta: &DeltaPartida) -> bool {
     use DeltaPartida as D;
     match delta {
@@ -641,7 +584,7 @@ mod tests {
     use crate::tablero_general::modelos::Casilla;
 
     fn muro(x: u16, y: u16, vertical: bool) -> Muro {
-        Muro { borde: Borde { x, y, vertical }, color: [0, 0, 0, 255], grosor: 3, automatico: false, puerta: None, sobre_muro: false, atras: false }
+        Muro { borde: Borde { x, y, vertical }, color: [0, 0, 0, 255], grosor: 3, automatico: false, puerta: None, sobre_muro: false, atras: false, candado: false }
     }
 
     fn mapa_con(m: Mazmorra) -> Mapa {
@@ -690,29 +633,6 @@ mod tests {
 
     fn estado_con(m: Mazmorra, instancias: Vec<Instancia>) -> EstadoPartida {
         EstadoPartida { mapas: vec![mapa_con(m)], instancias_activas: instancias, ..Default::default() }
-    }
-
-    #[test]
-    fn una_ficha_que_se_pone_al_lado_abre_la_puerta_entera() {
-        // Pared en x = 5 con una puerta cerrada de dos bordes (y = 3 y 4)
-        let mut muros: Vec<Muro> = (0..8).map(|y| muro(5, y, true)).collect();
-        muros[3].puerta = Some(false);
-        muros[4].puerta = Some(false);
-        let m = Mazmorra { suelo: todo(0, 9, 0, 7), muros, ..Default::default() };
-        let est = estado_con(m, vec![ficha(1, 4, 3, 0, vec![])]);
-        let puerta = vec![Borde { x: 5, y: 3, vertical: true }, Borde { x: 5, y: 4, vertical: true }];
-        // Acaba de llegar (o venía de otra casilla): la abre, entera y una sola vez
-        assert_eq!(puertas_que_abre(&est, 1, None), vec![(1, puerta.clone())]);
-        let lejos = Some((Some(1), Coordenada::Casilla(Casilla { x: 1, y: 1 }), (1, 1)));
-        assert_eq!(puertas_que_abre(&est, 1, lejos), vec![(1, puerta)]);
-        // Si no se ha movido (p. ej. otro cambio de la instancia), no: así se puede volver a cerrar con ella al lado
-        let quieta = Some((Some(1), Coordenada::Casilla(Casilla { x: 4, y: 3 }), (1, 1)));
-        assert!(puertas_que_abre(&est, 1, quieta).is_empty());
-        // En diagonal o lejos, no; oculta, tampoco
-        assert!(puertas_que_abre(&estado_con(est.mapas[0].mazmorra.clone().unwrap(), vec![ficha(1, 4, 2, 0, vec![])]), 1, None).is_empty());
-        let mut oculta = ficha(1, 4, 3, 0, vec![]);
-        oculta.oculto = true;
-        assert!(puertas_que_abre(&estado_con(est.mapas[0].mazmorra.clone().unwrap(), vec![oculta]), 1, None).is_empty());
     }
 
     #[test]
@@ -979,7 +899,7 @@ mod tests_penumbra {
         let puerta = Borde { x: 7, y: 6, vertical: false };
         let muros: Vec<Muro> = bordes
             .into_iter()
-            .map(|b| Muro { borde: b, color: [0, 0, 0, 255], grosor: 3, automatico: true, puerta: (b == puerta).then_some(true), sobre_muro: false, atras: false })
+            .map(|b| Muro { borde: b, color: [0, 0, 0, 255], grosor: 3, automatico: true, puerta: (b == puerta).then_some(true), sobre_muro: false, atras: false, candado: false })
             .collect();
         let capa: Vec<Tramo> = suelo.iter().map(|&(x, y)| Tramo { y, x0: x, x1: x, v: 1 }).collect();
         let m = Mazmorra { suelo: capa.clone(), oscuro: capa, muros, luces: vec![Luz { x: 7, y: 9, radio: 6 }], ..Default::default() };

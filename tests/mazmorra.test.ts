@@ -324,9 +324,9 @@ describe("puertas y lo descubierto", () => {
   it("los bordes de puerta seguidos en la misma línea y en el mismo estado son una sola puerta", () => {
     const muros = [pared(5, 0), pared(5, 2, false), pared(5, 3, false), pared(5, 4, true), pared(7, 3, false)];
     expect(tramosDePuertas(muros)).toEqual([
-      { vertical: true, linea: 5, desde: 2, hasta: 3, abierta: false, grosor: 4, color: [0, 0, 0, 255], atras: false },
-      { vertical: true, linea: 5, desde: 4, hasta: 4, abierta: true, grosor: 4, color: [0, 0, 0, 255], atras: false },
-      { vertical: true, linea: 7, desde: 3, hasta: 3, abierta: false, grosor: 4, color: [0, 0, 0, 255], atras: false }
+      { vertical: true, linea: 5, desde: 2, hasta: 3, abierta: false, grosor: 4, color: [0, 0, 0, 255], atras: false, candado: false },
+      { vertical: true, linea: 5, desde: 4, hasta: 4, abierta: true, grosor: 4, color: [0, 0, 0, 255], atras: false, candado: false },
+      { vertical: true, linea: 7, desde: 3, hasta: 3, abierta: false, grosor: 4, color: [0, 0, 0, 255], atras: false, candado: false }
     ]);
   });
 
@@ -356,5 +356,29 @@ describe("puertas y lo descubierto", () => {
     expect(enLoDescubierto(m, { x: 5, y: 5 }, [1, 1])).toBe(false);
     expect(enLoDescubierto({ ...m, ocultar_fuera: false }, { x: 5, y: 5 }, [1, 1])).toBe(true);
     expect(enLoDescubierto(null, { x: 5, y: 5 }, [1, 1])).toBe(true);
+  });
+});
+
+describe("candado de las puertas", () => {
+  const muro = (x: number, y: number, extra: object = {}) => ({ borde: { x, y, vertical: true }, color: [0, 0, 0, 255] as [number, number, number, number], grosor: 3, ...extra });
+
+  it("tramosDePuertas no une tramos con y sin candado", async () => {
+    const { tramosDePuertas } = await import("../src/lib/mazmorra");
+    const t = tramosDePuertas([muro(5, 1, { puerta: false, candado: true }), muro(5, 2, { puerta: false, candado: true }), muro(5, 3, { puerta: false })]);
+    expect(t.map((x) => [x.desde, x.hasta, x.candado])).toEqual([[1, 2, true], [3, 3, false]]);
+  });
+
+  it("un clic con Puertas sobre una puerta existente alterna su candado; en otro sitio no", async () => {
+    const { candadoDeClic, tieneCandado } = await import("../src/lib/mazmorra");
+    const sin = { muros: [muro(5, 1, { puerta: false }), muro(5, 2)] } as any;
+    const con = { muros: [muro(5, 1, { puerta: false, candado: true })] } as any;
+    const b = (y: number) => ({ x: 5, y, vertical: true });
+    expect(candadoDeClic(sin, [b(1)])).toEqual({ Candado: { bordes: [b(1)], candado: true } });
+    expect(candadoDeClic(con, [b(1)])).toEqual({ Candado: { bordes: [b(1)], candado: false } });
+    expect(candadoDeClic(sin, [b(2)])).toBeNull(); // un muro, no una puerta
+    expect(candadoDeClic(sin, [b(7)])).toBeNull(); // nada
+    expect(candadoDeClic(sin, [b(1), b(2)])).toBeNull(); // varios bordes: poner puertas
+    expect(tieneCandado(con, b(1))).toBe(true);
+    expect(tieneCandado(sin, b(1))).toBe(false);
   });
 });

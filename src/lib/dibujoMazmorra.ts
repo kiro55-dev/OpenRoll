@@ -87,6 +87,40 @@ const anchoDe = (grosor: number, cam: Camara) => Math.max(1.5, grosor * cam.zoom
  * Una puerta entera, como en un plano. Cerrada: la hoja ocupa el hueco del muro, más fina y DESPLAZADA de su línea (abajo o a la
  * derecha), así se ve que no es un muro más. Abierta: la línea del muro, discontinua.
  */
+/** Un candado cerrado centrado en `(x, y)` (px de pantalla), de tamaño fijo: blanco con borde oscuro para verse sobre cualquier suelo. */
+function dibujarCandado(ctx: CanvasRenderingContext2D, x: number, y: number) {
+  const ancho = 12;
+  const alto = 9;
+  const arco = 3.6;
+  ctx.save();
+  ctx.setLineDash([]);
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  // El arco (asa)
+  ctx.beginPath();
+  ctx.arc(x, y - alto / 2, arco, Math.PI, 0);
+  ctx.strokeStyle = "#18181b";
+  ctx.lineWidth = 4;
+  ctx.stroke();
+  ctx.strokeStyle = "#f4f4f5";
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  // El cuerpo
+  ctx.beginPath();
+  ctx.roundRect(x - ancho / 2, y - alto / 2, ancho, alto, 2);
+  ctx.fillStyle = "#f4f4f5";
+  ctx.fill();
+  ctx.strokeStyle = "#18181b";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  // El ojo de la cerradura
+  ctx.beginPath();
+  ctx.arc(x, y - 0.5, 1.3, 0, Math.PI * 2);
+  ctx.fillStyle = "#18181b";
+  ctx.fill();
+  ctx.restore();
+}
+
 function dibujarPuerta(ctx: CanvasRenderingContext2D, cam: Camara, r: RejillaTablero, t: TramoPuerta) {
   const fuera = t.vertical ? t.linea > r.columnas || t.desde >= r.filas : t.linea > r.filas || t.desde >= r.columnas;
   if (fuera) return;
@@ -107,6 +141,7 @@ function dibujarPuerta(ctx: CanvasRenderingContext2D, cam: Camara, r: RejillaTab
     ctx.moveTo(...punto(ini, desplazada));
     ctx.lineTo(...punto(fin, desplazada));
     ctx.stroke();
+    if (t.candado) dibujarCandado(ctx, ...punto((ini + fin) / 2, l));
     return;
   }
   // Abierta: la misma línea, discontinua (sin hoja girada)

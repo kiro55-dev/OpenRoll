@@ -9,6 +9,7 @@
   import { HERRAMIENTAS, modoCreador } from "$lib/modoCreador.svelte";
   import { MAX_GROSOR_MURO, MAX_RADIO_LUZ, haySeleccion } from "$lib/mazmorra";
   import IconoHerramienta from "../comunes/IconoHerramienta.svelte";
+  import SelectorColor from "../comunes/SelectorColor.svelte";
 
   const herramienta = $derived(HERRAMIENTAS.find((h) => h.id === modoCreador.herramienta) ?? HERRAMIENTAS[0]);
   const controles = $derived(modoCreador.controles);
@@ -46,14 +47,13 @@
           {#if sec.ver.color}
             <div class="fila">
               <label for={`creador-${tipo}-color`}>Color</label>
-              <input
+              <SelectorColor
                 id={`creador-${tipo}-color`}
-                type="color"
-                class:varios={sec.color === null}
+                varios={sec.color === null}
                 value={sec.color ?? "#808080"}
-                title={sec.color === null ? "Varios colores: elige uno para ponérselo a todo" : undefined}
-                oninput={(e) => modoCreador.previsualizar("color", valorDe(e), tipo)}
-                onchange={(e) => modoCreador.cambiar("color", valorDe(e), tipo)}
+                titulo={sec.color === null ? "Varios colores: elige uno para ponérselo a todo" : undefined}
+                oninput={(hex) => modoCreador.previsualizar("color", hex, tipo)}
+                onchange={(hex) => modoCreador.cambiar("color", hex, tipo)}
               />
               {#if sec.color === null}<span class="varios-texto">varios</span>{/if}
             </div>
@@ -117,7 +117,7 @@
       <div class="apartado-estilo">SUELO</div>
       <div class="fila">
         <label for="creador-suelo-color">Color</label>
-        <input id="creador-suelo-color" type="color" value={modoCreador.estiloSuelo.color} oninput={(e) => modoCreador.ponerEstiloDe("suelo", "color", valorDe(e))} />
+        <SelectorColor id="creador-suelo-color" value={modoCreador.estiloSuelo.color} oninput={(hex) => modoCreador.ponerEstiloDe("suelo", "color", hex)} />
       </div>
       <div class="fila">
         <label for="creador-suelo-opacidad">Opacidad</label>
@@ -136,7 +136,7 @@
       <div class="apartado-estilo">MUROS</div>
       <div class="fila">
         <label for="creador-muro-color">Color</label>
-        <input id="creador-muro-color" type="color" value={modoCreador.estiloMuro.color} oninput={(e) => modoCreador.ponerEstiloDe("muro", "color", valorDe(e))} />
+        <SelectorColor id="creador-muro-color" value={modoCreador.estiloMuro.color} oninput={(hex) => modoCreador.ponerEstiloDe("muro", "color", hex)} />
       </div>
       <div class="fila">
         <label for="creador-muro-grosor">Grosor</label>
@@ -154,14 +154,13 @@
     {#if controles.ver.color}
       <div class="fila">
         <label for="creador-color">Color</label>
-        <input
+        <SelectorColor
           id="creador-color"
-          type="color"
-          class:varios={controles.color === null}
+          varios={controles.color === null}
           value={controles.color ?? "#808080"}
-          title={controles.color === null ? "Varios colores: elige uno para ponérselo a todo lo seleccionado" : undefined}
-          oninput={(e) => modoCreador.previsualizar("color", valorDe(e))}
-          onchange={(e) => modoCreador.cambiar("color", valorDe(e))}
+          titulo={controles.color === null ? "Varios colores: elige uno para ponérselo a todo lo seleccionado" : undefined}
+          oninput={(hex) => modoCreador.previsualizar("color", hex)}
+          onchange={(hex) => modoCreador.cambiar("color", hex)}
         />
         {#if controles.color === null}<span class="varios-texto">varios</span>{/if}
       </div>
@@ -272,8 +271,6 @@
   .cantidad { margin-left: 4px; background: #1e3a5f; border: 1px solid #38bdf8; border-radius: 10px; padding: 0 6px; color: #e0f2fe; font-weight: normal; }
   .pista { margin: 0; font-size: 11px; color: #71717a; }
   /* Varios colores seleccionados: la muestra sale rayada, sin ningún color concreto */
-  input[type="color"].varios { background: repeating-linear-gradient(45deg, #52525b 0 4px, #27272a 4px 8px); }
-  input[type="color"].varios::-webkit-color-swatch { opacity: 0; }
   .borrar {
     align-self: flex-start; background: #3f1d1d; color: #fecaca; border: 1px solid #7f1d1d; border-radius: 4px;
     padding: 3px 10px; cursor: pointer; font-size: 12px;

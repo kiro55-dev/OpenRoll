@@ -6,6 +6,7 @@
   import { ACCIONES, CAPAS_VISIBLES, HERRAMIENTAS, modoCreador } from "$lib/modoCreador.svelte";
   import { rejillaAdmiteMazmorra } from "$lib/mazmorra";
   import IconoHerramienta from "./comunes/IconoHerramienta.svelte";
+  import SelectorColor from "./comunes/SelectorColor.svelte";
   import { rejillaDe } from "$lib/tablero";
 
   // Un mapa con demasiadas casillas no admite mazmorra (Rust lo rechazaría): se avisa en vez de dejar pintar
@@ -154,9 +155,8 @@
 
   <div class="control" class:apagado={!partida.mapaActual}>
     <label for="rejilla-color">Color:</label>
-    <input
+    <SelectorColor
       id="rejilla-color"
-      type="color"
       disabled={!partida.mapaActual}
       bind:value={partida.rejilla.color}
       oninput={() => partida.marcarRejillaModificada()}

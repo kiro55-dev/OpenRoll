@@ -14,6 +14,7 @@
   import { redimensionable } from "$lib/redimensionarVentana";
   import { FormularioParametro, formasDisponibles, VISIBILIDADES, resumenDefinicion } from "$lib/formularioParametro.svelte";
   import ArrastreFlotante from "./comunes/ArrastreFlotante.svelte";
+  import SelectorColor from "./comunes/SelectorColor.svelte";
   import TablaVariables from "./ventana-parametros/TablaVariables.svelte";
   import TablaEscala from "./ventana-parametros/TablaEscala.svelte";
   import TablaArchivosTexto from "./ventana-parametros/TablaArchivosTexto.svelte";
@@ -342,7 +343,7 @@
               {#each formasDisponibles(formulario.tieneMaximo) as f}<option value={f.valor}>{f.texto}</option>{/each}
             </select>
             {#if formulario.forma !== "ninguna"}
-              <input type="color" class="input-color" aria-label="Color de la forma" bind:value={formulario.color} />
+              <SelectorColor etiqueta="Color de la forma" bind:value={formulario.color} />
             {/if}
           </div>
         {/if}
@@ -472,7 +473,6 @@
     padding: 2px 4px; border-radius: 4px;
     background: #09090b; border: 1px solid #3f3f46; color: white; font-size: 10px;
   }
-  .input-color { width: 26px; height: 20px; padding: 0; border: 1px solid #3f3f46; background: none; cursor: pointer; }
 
   .botones { display: flex; justify-content: flex-end; gap: 6px; }
   .btn-cancelar, .btn-guardar {

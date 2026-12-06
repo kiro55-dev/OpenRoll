@@ -381,6 +381,9 @@ pub fn permitida_con(est: &EstadoPartida, jugador: IdJugador, p: &Peticion, subi
         Peticion::AlternarPuerta { id_mapa, borde } => {
             mapa_compartido(est, *id_mapa)?;
             let mapa = est.mapas.iter().find(|m| m.id == *id_mapa).ok_or("Ese mapa no existe")?;
+            if crate::tablero_general::mazmorra::tiene_candado(mapa, *borde) {
+                return Err("La puerta tiene candado".into());
+            }
             if crate::tablero_general::vision::ve_puerta(mapa, &est.instancias_activas, jugador, *borde) {
                 Ok(())
             } else {
@@ -635,7 +638,7 @@ pub fn ejecutar_en(state: &AppState, red: &Red, jugador: IdJugador, p: Peticion)
         Peticion::EspejarInstancia { id_instancia } => json(partida::espejar_instancia_en(id_instancia, state)?),
         Peticion::PonerLuz { id_instancia, luz } => json(partida::poner_luz_en(id_instancia, luz, state)?),
         // El mapa que devuelve lleva la mazmorra entera: al jugador no se le contesta con él (le llega filtrado con sus cambios)
-        Peticion::AlternarPuerta { id_mapa, borde } => json(partida::alternar_puerta_en(id_mapa, borde, state).map(|_| ())?),
+        Peticion::AlternarPuerta { id_mapa, borde } => json(partida::alternar_puerta_de_jugador_en(id_mapa, borde, state).map(|_| ())?),
         Peticion::BorrarInstancia { id_instancia } => json(partida::borrar_instancia_en(id_instancia, state)?),
         Peticion::ModificarValorActual { id_instancia, id_definicion, delta } => {
             json(partida::modificar_valor_actual_en(id_instancia, id_definicion, delta, state)?)
@@ -979,7 +982,7 @@ mod tests {
     fn un_jugador_solo_abre_las_puertas_que_ve() {
         use crate::tablero_general::mazmorra::{Borde, Mazmorra, Muro};
         let muro = |x: u16, y: u16, puerta: Option<bool>| Muro {
-            borde: Borde { x, y, vertical: true }, color: [0, 0, 0, 255], grosor: 3, automatico: false, puerta, sobre_muro: false, atras: false,
+            borde: Borde { x, y, vertical: true }, color: [0, 0, 0, 255], grosor: 3, automatico: false, puerta, sobre_muro: false, atras: false, candado: false,
         };
         let mut e = estado();
         // Las fichas están en (1, 1). Pared en x = 3 con una puerta en la fila 1, y otra pared en x = 6 con puerta en la fila 1
@@ -992,6 +995,13 @@ mod tests {
         assert!(ok(&e, 1, puerta(3)).is_ok(), "la tiene delante");
         assert!(ok(&e, 1, puerta(6)).is_err(), "detrás de la otra puerta cerrada");
         assert!(ok(&e, ID_HOST, puerta(6)).is_ok(), "el host, cualquiera");
+        // Con candado, un jugador no la abre aunque la tenga delante; el host sí (se lo quita)
+        for w in e.mapas[0].mazmorra.as_mut().unwrap().muros.iter_mut().filter(|w| w.borde.x == 3 && w.puerta.is_some()) {
+            w.candado = true;
+        }
+        let r = ok(&e, 1, puerta(3));
+        assert!(r.unwrap_err().contains("candado"));
+        assert!(ok(&e, ID_HOST, puerta(3)).is_ok());
         // Con «nada visual», tampoco
         e.restriccion_jugadores = crate::tablero_general::jugadores::RestriccionJugadores::Visual;
         assert!(ok(&e, 1, puerta(3)).is_err());

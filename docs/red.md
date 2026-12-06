@@ -282,6 +282,7 @@ su pantalla relee. Las peticiones de un jugador se ejecutan **en orden**, una a 
   chat con el nombre de quien tira (`Tiradas.autor`, vacío si es el host). El chat entero va en la vista de cada
   jugador (`historial_tiradas`) y en los `Cambios`: todos ven las tiradas de todos, como «Ana: 1d20 (7) = 7».
   `clean`/`c` solo lo puede usar el host, y solo el host puede tirar en privado (casilla «Pública» de la barra de dados: desmarcada, la tirada no llega a los jugadores). El historial personal (↑ ↓) de cada jugador se guarda en el disco del host (`historial_jugador_<id>.txt`, máx. 100) y lo recupera al reconectar (`obtener_historial_personal`); se borra al quitarlo de la partida.
+- **Candado de las puertas (protocolo 22).** `Muro.candado` viaja dentro de la mazmorra filtrada que ve el jugador (se dibuja un candado cerrado). La acción `alternar_puerta` de un jugador se rechaza («La puerta tiene candado») aunque vea la puerta; solo el host quita el candado, pulsándola. Ya no hay apertura automática de puertas al colocar una ficha al lado.
 - **Luz de las fichas (protocolo 21).** `Instancia.luz` (metros, solo la ven el host y los dueños; a los demás les llega 0) y la acción de
   jugador `poner_luz { id_instancia, luz }` (solo sus instancias no ocultas; Rust acota a 0..=10 000) y `poner_luz_ficha { id_entidad, luz }` (la luz actual que recuerda una ficha única, `Entidad.luz`; solo sus fichas). La luz de una ficha colocada y no oculta
   ilumina la mazmorra para todos como una luz que se mueve con ella (la frena la línea de visión), y lo que ella ve es el mayor de su visión y su luz.
@@ -294,8 +295,8 @@ su pantalla relee. Las peticiones de un jugador se ejecutan **en orden**, una a 
   negro» no se manda, para no revelar la silueta). Nunca las luces ni la zona inicial como tal. Las instancias ajenas que los
   jugadores no tienen a la vista (en la mazmorra, lo que no ven sus fichas; fuera, lo oscuro que nadie observa) no se envían,
   ni su arrastre en vivo. La acción `alternar_puerta` solo vale para una puerta que el jugador ve directamente con SUS fichas
-  (`vision::ve_puerta`) y no devuelve el mapa (llevaría la mazmorra entera); además una puerta cerrada se abre sola cuando
-  una ficha (de quien sea, no oculta) se pone a su lado (lo hace el host al registrar el movimiento). Con «Fuera de la
+  (`vision::ve_puerta`) y no devuelve el mapa (llevaría la mazmorra entera); una puerta con candado no la abre un jugador
+  (protocolo 22; antes, además, una puerta se abría sola al poner una ficha a su lado: ya no). Con «Fuera de la
   mazmorra, negro», un jugador solo puede poner, mover o sacar del banco fichas sobre suelo descubierto
   (`vision::en_lo_descubierto`, comprobado en `permitida_con` sobre el destino ya resuelto). Límite aceptado: la imagen de
   fondo del mapa viaja entera.

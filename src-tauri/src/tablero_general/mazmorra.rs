@@ -158,6 +158,10 @@ pub struct Muro {
     /// donde estaba el ratón al ponerla.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub atras: bool,
+    /// Solo de una puerta: tiene candado. Con candado está CERRADA y ningún jugador la abre; el host la desbloquea pulsándola (y entonces es una
+    /// puerta normal). Todos los bordes de una puerta (`grupo_puerta`) lo comparten.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub candado: bool,
 }
 
 /// Una fuente de luz en una casilla: ilumina las casillas oscuras a `radio` metros = casillas (si las ve).
@@ -247,6 +251,9 @@ pub enum EdicionMazmorra {
     /// Hace puertas de esos bordes (crea el muro si no lo hay) o, con `puerta: false`, las deja como muros.
     /// `atras`: los bordes cuya hoja va en el lado de arriba / izquierda (el del ratón al ponerla).
     Puertas { bordes: Vec<Borde>, estilo: EstiloMuro, puerta: bool, #[serde(default)] atras: Vec<Borde> },
+    /// Pone o quita el candado de las puertas de esos bordes (de la puerta entera: los bordes seguidos y en línea). Al ponerlo la puerta se
+    /// cierra. Los bordes que no son puerta se ignoran.
+    Candado { bordes: Vec<Borde>, candado: bool },
     Oscuridad { casillas: Capa, oscuro: bool },
     Inicial { casillas: Capa, visible: bool },
     /// Pone una luz con ese radio en cada casilla (`None`: quita las luces de esas casillas).
@@ -564,7 +571,7 @@ fn resolver_suelo(r: Rejilla, m: &Mazmorra, casillas: &[Tramo], color: Option<[u
             let contorno = es_suelo(a) != es_suelo(z);
             match muros.get(&b) {
                 None if contorno => {
-                    muros_poner.insert(b, Muro { borde: b, color: opaco(muro.color), grosor: muro.grosor, automatico: true, puerta: None, sobre_muro: false, atras: false });
+                    muros_poner.insert(b, Muro { borde: b, color: opaco(muro.color), grosor: muro.grosor, automatico: true, puerta: None, sobre_muro: false, atras: false, candado: false });
                 }
                 Some(w) if !contorno && w.automatico => {
                     muros_quitar.insert(b);
@@ -609,7 +616,7 @@ pub fn resolver(mapa: &Mapa, edicion: &EdicionMazmorra) -> Result<CambiosMazmorr
                 match (estilo, muros.get(b)) {
                     (Some(e), hay) => {
                         validar_estilo_muro(e)?;
-                        let nuevo = Muro { borde: *b, color: opaco(e.color), grosor: e.grosor, automatico: false, puerta: None, sobre_muro: false, atras: false };
+                        let nuevo = Muro { borde: *b, color: opaco(e.color), grosor: e.grosor, automatico: false, puerta: None, sobre_muro: false, atras: false, candado: false };
                         if hay.is_none_or(|w| **w != nuevo) {
                             poner.insert(*b, nuevo);
                         }
@@ -631,9 +638,9 @@ pub fn resolver(mapa: &Mapa, edicion: &EdicionMazmorra) -> Result<CambiosMazmorr
             for b in bordes {
                 let nuevo = match (muros.get(b), puerta) {
                     (Some(w), true) if w.puerta.is_none() => Muro { color: opaco(estilo.color), grosor: estilo.grosor, automatico: false, puerta: Some(false), sobre_muro: true, atras: atras.contains(b), ..(*w).clone() },
-                    (None, true) => Muro { borde: *b, color: opaco(estilo.color), grosor: estilo.grosor, automatico: false, puerta: Some(false), sobre_muro: false, atras: atras.contains(b) },
+                    (None, true) => Muro { borde: *b, color: opaco(estilo.color), grosor: estilo.grosor, automatico: false, puerta: Some(false), sobre_muro: false, atras: atras.contains(b), candado: false },
                     // Quitar la puerta: si estaba sobre un muro vuelve a ser ese muro; si se hizo directamente, desaparece
-                    (Some(w), false) if w.puerta.is_some() && w.sobre_muro => Muro { color: opaco(estilo.color), grosor: estilo.grosor, automatico: false, puerta: None, sobre_muro: false, atras: false, ..(*w).clone() },
+                    (Some(w), false) if w.puerta.is_some() && w.sobre_muro => Muro { color: opaco(estilo.color), grosor: estilo.grosor, automatico: false, puerta: None, sobre_muro: false, atras: false, candado: false, ..(*w).clone() },
                     (Some(w), false) if w.puerta.is_some() => {
                         quitar.insert(*b);
                         continue;
@@ -644,6 +651,17 @@ pub fn resolver(mapa: &Mapa, edicion: &EdicionMazmorra) -> Result<CambiosMazmorr
             }
             c.muros_poner = poner.into_values().collect();
             c.muros_quitar = quitar.into_iter().collect();
+        }
+        EdicionMazmorra::Candado { bordes, candado } => {
+            validar_bordes(r, bordes)?;
+            let mut poner = BTreeMap::new();
+            for g in bordes.iter().flat_map(|b| grupo_puerta(&m, *b)) {
+                let Some(w) = muros.get(&g) else { continue };
+                if w.candado != *candado || (*candado && w.puerta != Some(false)) {
+                    poner.insert(g, Muro { candado: *candado, puerta: if *candado { Some(false) } else { w.puerta }, ..(*w).clone() });
+                }
+            }
+            c.muros_poner = poner.into_values().collect();
         }
         EdicionMazmorra::Oscuridad { casillas, oscuro } => {
             validar_casillas(r, casillas)?;
@@ -894,11 +912,20 @@ fn resolver_mover(
     Ok(diferencia(&antes, &m))
 }
 
+/// ¿Hay un candado en ese borde?
+pub fn tiene_candado(mapa: &Mapa, borde: Borde) -> bool {
+    mapa.mazmorra.as_ref().is_some_and(|m| m.muros.iter().any(|w| w.borde == borde && w.candado))
+}
+
 /// La puerta que hay en ese borde (con las que van seguidas a ella) y si queda abierta tras alternarla.
 pub fn resolver_puerta(mapa: &Mapa, borde: Borde) -> Result<(Vec<Borde>, bool), String> {
     let m = mapa.mazmorra.as_ref().ok_or("Ese mapa no tiene puertas")?;
     let abierta = m.muros.iter().find(|w| w.borde == borde).and_then(|w| w.puerta).ok_or("Ahí no hay ninguna puerta")?;
-    Ok((grupo_puerta(m, borde), !abierta))
+    let grupo = grupo_puerta(m, borde);
+    if m.muros.iter().any(|w| w.candado && grupo.contains(&w.borde)) {
+        return Err("La puerta tiene candado".into());
+    }
+    Ok((grupo, !abierta))
 }
 
 #[cfg(test)]

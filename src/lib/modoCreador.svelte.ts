@@ -19,6 +19,7 @@ import { casillaEn, casillaMasCercana, pasosEntre, type RejillaTablero } from "$
 import {
   bordeMasCercano,
   bordeValido,
+  candadoDeClic,
   bordesDentro,
   ladoAtras,
   lineaRectaBordes,
@@ -75,7 +76,7 @@ export const HERRAMIENTAS: { id: Herramienta; icono: string; nombre: string; ayu
   { id: "seleccion", icono: "⬚", nombre: "Selección", ayuda: "\nClic izq: seleccionar el área.\nClic der: arrastrar lo seleccionado\nSuprimir: Borra lo seleccionado" },
   { id: "suelo", icono: "▦", nombre: "Suelo", ayuda: "\nClic izq: Crear casillas pertenecientes a la mazmorra\nClic der: quita las áreas sobre las que pulses\nCtrl + clic izq-der: Se aplica en un área rectangular la acción\nShift + clic izq-der: Se aplica en una línea la acción" },
   { id: "muros", icono: "▌", nombre: "Muros", ayuda: "\nClic izq: poner un muro\nClic der: quitar un muro\nCtrl + clic izq-der: Se aplica en un área rectangular la acción\nShift + clic izq-der: Se aplica en una línea la acción" },
-  { id: "puertas", icono: "🚪", nombre: "Puertas", ayuda: "\nClic izq: crea una puerta (varias seguidas son una sola)\nClic der: las borra o lo deja como un muro" },
+  { id: "puertas", icono: "🚪", nombre: "Puertas", ayuda: "\nClic izq: crea una puerta (varias seguidas son una sola)\nClic izq sobre una puerta ya creada: pone candado\nClic der: las borra o lo deja como un muro" },
   { id: "oscuridad", icono: "◐", nombre: "Oscuridad", ayuda: "\nClic izq: Crea zonas oscuras, solo visible con luz o visión nocturna\nClic der: Quita una zona oscura\nCtrl + clic izq-der: Se aplica en un área rectangular la acción\nShift + clic izq-der: Se aplica en una línea la acción" },
   { id: "luz", icono: "☀", nombre: "Luz", ayuda: "\nClic izq: Pone una fuente de luz (en zonas clara no hace nada)\nClic der: Quita una fuente de luz" },
   { id: "inicial", icono: "⇥", nombre: "Zona inicial", ayuda: "\nClic Izq: Crea casillas que los jugadores ven desde el principio\nClick der: las quita\nCtrl + clic izq-der: Se aplica en un área rectangular la acción\nShift + clic izq-der: Se aplica en una línea la acción" }
@@ -443,6 +444,11 @@ class ModoCreador {
         );
         if (!bordes.length) return null;
         if (t.herramienta === "muros") return { Muros: { bordes, estilo: poner ? this.estiloDeMuro : null } };
+        // Un clic sobre una puerta que ya existe (sin Ctrl ni Mayús) no la «pone» otra vez: le pone o le quita el candado
+        if (poner && !t.rect && !t.recta) {
+          const candado = candadoDeClic(this.guardada, bordes);
+          if (candado) return candado;
+        }
         // Al quitar la puerta el borde se queda como un muro del estilo de los muros
         return { Puertas: { bordes, estilo: poner ? this.estiloDePuerta : this.estiloDeMuro, puerta: poner, atras: bordes.filter((b) => this.#lados(t, r, bordes).has(claveBorde(b))) } };
       }

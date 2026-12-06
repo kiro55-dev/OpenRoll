@@ -159,7 +159,8 @@ struct LineaDeltaRef<'a> {
 /// borraría al guardar. Las partidas de antes de este campo cuentan como 0.
 /// 2: mazmorras (`Mapa.mazmorra`, deltas `MazmorraCambiada` y `PuertaAlternada`).
 /// 3: la luz que emite una instancia (`Instancia.luz`, dentro de `InstanciaModificada`).
-pub const VERSION_FORMATO: u32 = 3;
+/// 4: el candado de las puertas (`Muro.candado`, dentro de `MazmorraCambiada`).
+pub const VERSION_FORMATO: u32 = 4;
 
 /// Solo la versión de formato, para leerla aunque el resto del snapshot no se pueda interpretar.
 #[derive(Deserialize)]

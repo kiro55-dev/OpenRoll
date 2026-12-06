@@ -6,6 +6,7 @@
      una muestra de la flecha y un botón para sortear otro. Cambia en vivo y se recuerda en este equipo (ver
      ajustesVista). Lo tienen el host y cada jugador. -->
 <script lang="ts">
+  import SelectorColor from "./comunes/SelectorColor.svelte";
   import { ajustesVista, ayuda } from "$lib/ajustesVista.svelte";
   import { aHex, deHex, rgbCss } from "$lib/colorMarca";
   import { moverVentana } from "$lib/moverVentana";
@@ -18,8 +19,8 @@
 
   const color = $derived(ajustesVista.colorFlecha);
 
-  function elegir(e: Event) {
-    const c = deHex((e.currentTarget as HTMLInputElement).value);
+  function elegir(hex: string) {
+    const c = deHex(hex);
     if (c) ajustesVista.cambiarColorFlecha(c);
   }
 
@@ -60,7 +61,7 @@
     <div class="fila">
       <div class="control">
         <label for="color-flecha">Color:</label>
-        <input id="color-flecha" type="color" value={aHex(color)} oninput={elegir} />
+        <SelectorColor id="color-flecha" value={aHex(color)} oninput={elegir} />
       </div>
       <button type="button" class="btn-aleatorio" title={ayuda("Sortea otro color")} onclick={() => ajustesVista.colorFlechaAleatorio()}>Aleatorio</button>
     </div>

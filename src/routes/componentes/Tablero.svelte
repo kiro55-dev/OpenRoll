@@ -22,7 +22,7 @@
   import { dibujarPing, dibujarRecorrido, pingVivo } from '$lib/marcasTablero';
   import { apuntarArea } from '$lib/apuntarArea.svelte';
   import { modoCreador } from '$lib/modoCreador.svelte';
-  import { haySeleccion, puertaEn } from '$lib/mazmorra';
+  import { haySeleccion, puertaEn, tieneCandado } from '$lib/mazmorra';
   import { zonaSoltar, esImagenArrastrada } from '$lib/arrastreSO';
   import { dibujarMazmorra } from '$lib/dibujoMazmorra';
   import { vistaJugador, comoJugador } from '$lib/vistaJugador.svelte';
@@ -427,8 +427,11 @@
       // Un clic en una puerta o en una casilla de al lado la abre o la cierra; en otro sitio quita el foco
       // (un jugador solo recibe las puertas que tiene a la vista; el host vuelve a comprobar que la ve con sus fichas)
       const puerta = partida.puedeAccionVisual ? puertaEn(mapa?.mazmorra, casillas, puntoDelMapa(e)) : null;
-      if (puerta) void partida.alternarPuerta(puerta);
-      else partida.seleccionarInstancia(null);
+      if (puerta) {
+        // Con candado solo el host la toca (se lo quita): un jugador ni lo intenta
+        if (esJugador && tieneCandado(mapa?.mazmorra, puerta)) partida.avisar('La puerta tiene candado');
+        else void partida.alternarPuerta(puerta);
+      } else partida.seleccionarInstancia(null);
     }
     pulsacionIzquierda = null;
     if (pulsacionCentral && e.button === 1) {
@@ -1133,7 +1136,7 @@
   // Modo creador: Supr borra lo seleccionado de la mazmorra y Esc lo suelta (antes que nada: Supr no borra fichas)
   if (modoCreador.activo && !esJugador && (e.key === 'Delete' || e.key === 'Escape')) {
     const t = /** @type {HTMLElement | null} */ (e.target);
-    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable || t.closest?.('[data-selector-color]'))) return;
     if (e.key === 'Escape' && modoCreador.pintando) modoCreador.cancelar();
     else if (!haySeleccion(modoCreador.seleccion)) return;
     else if (e.key === 'Delete') void modoCreador.borrarSeleccion();

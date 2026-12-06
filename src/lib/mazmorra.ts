@@ -29,6 +29,8 @@ export interface Muro {
   sobre_muro?: boolean;
   /** Puerta cerrada: la hoja va arriba / a la izquierda de la línea (si no, abajo / a la derecha). */
   atras?: boolean;
+  /** Puerta con candado: está cerrada y ningún jugador la abre; el host se lo quita pulsándola. */
+  candado?: boolean;
 }
 
 export interface Luz {
@@ -119,6 +121,7 @@ export type EdicionMazmorra =
   | { Suelo: { casillas: Capa; color: [number, number, number, number] | null; muro: EstiloMuro } }
   | { Muros: { bordes: Borde[]; estilo: EstiloMuro | null } }
   | { Puertas: { bordes: Borde[]; estilo: EstiloMuro; puerta: boolean; atras?: Borde[] } }
+  | { Candado: { bordes: Borde[]; candado: boolean } }
   | { Oscuridad: { casillas: Capa; oscuro: boolean } }
   | { Inicial: { casillas: Capa; visible: boolean } }
   | { Luces: { casillas: Casilla[]; radio: number | null } }
@@ -339,6 +342,26 @@ export interface TramoPuerta {
   color: Muro["color"];
   /** La hoja cerrada va arriba / a la izquierda de la línea. */
   atras: boolean;
+  /** Tiene candado (se dibuja uno en su centro). */
+  candado: boolean;
+}
+
+/** ¿Tiene candado la puerta de ese borde? */
+export function tieneCandado(m: Mazmorra | null | undefined, borde: Borde): boolean {
+  const k = claveBorde(borde);
+  return (m?.muros ?? []).some((w) => w.candado === true && claveBorde(w.borde) === k);
+}
+
+/**
+ * Con la herramienta Puertas, un clic (un solo borde) sobre una puerta que YA existe pone o quita su candado (de la puerta entera:
+ * Rust toma el grupo). `null` si no es ese caso (entonces es poner una puerta de siempre).
+ */
+export function candadoDeClic(m: Mazmorra | null | undefined, bordes: readonly Borde[]): EdicionMazmorra | null {
+  if (bordes.length !== 1) return null;
+  const k = claveBorde(bordes[0]);
+  const muro = (m?.muros ?? []).find((w) => claveBorde(w.borde) === k);
+  if (muro?.puerta == null) return null;
+  return { Candado: { bordes: [bordes[0]], candado: !muro.candado } };
 }
 
 export function tramosDePuertas(muros: readonly Muro[] | undefined): TramoPuerta[] {
@@ -351,17 +374,18 @@ export function tramosDePuertas(muros: readonly Muro[] | undefined): TramoPuerta
       abierta: w.puerta === true,
       grosor: w.grosor,
       color: w.color,
-      atras: w.atras === true
+      atras: w.atras === true,
+      candado: w.candado === true
     }))
     .sort((a, b) => Number(a.vertical) - Number(b.vertical) || a.linea - b.linea || a.pos - b.pos);
   const tramos: TramoPuerta[] = [];
   for (const p of puertas) {
     const t = tramos[tramos.length - 1];
-    if (t && t.vertical === p.vertical && t.linea === p.linea && t.hasta + 1 === p.pos && t.abierta === p.abierta && t.color.join() === p.color.join() && t.atras === p.atras) {
+    if (t && t.vertical === p.vertical && t.linea === p.linea && t.hasta + 1 === p.pos && t.abierta === p.abierta && t.color.join() === p.color.join() && t.atras === p.atras && t.candado === p.candado) {
       t.hasta = p.pos;
       t.grosor = Math.max(t.grosor, p.grosor);
     } else {
-      tramos.push({ vertical: p.vertical, linea: p.linea, desde: p.pos, hasta: p.pos, abierta: p.abierta, grosor: p.grosor, color: p.color, atras: p.atras });
+      tramos.push({ vertical: p.vertical, linea: p.linea, desde: p.pos, hasta: p.pos, abierta: p.abierta, grosor: p.grosor, color: p.color, atras: p.atras, candado: p.candado });
     }
   }
   return tramos;
