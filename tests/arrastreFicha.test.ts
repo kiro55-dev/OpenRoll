@@ -250,23 +250,74 @@ describe("formas de los parámetros en el tablero", () => {
 });
 
 describe("instancias ocultas en el tablero", () => {
-  it("una oculta se dibuja al 50 % de transparencia y una visible, al 100 %", () => {
-    const alfas = (oculta: boolean | undefined) => {
-      const valores: number[] = [];
-      let alfa = 1;
-      const ctx: any = new Proxy({}, {
-        get: (_t, nombre: string) => {
-          if (nombre === "globalAlpha") return alfa;
-          return nombre === "save" || nombre === "restore" ? () => {} : () => { valores.push(alfa); };
-        },
-        set: (_t, nombre: string, v: any) => { if (nombre === "globalAlpha") alfa = v; return true; }
-      });
-      const rejilla = { columnas: 10, filas: 8, anchoCasilla: 10, altoCasilla: 10, ancho: 100, alto: 80 };
-      fichas.dibujarFicha(ctx, { x: 0, y: 0, zoom: 1 }, rejilla, { instancia: instancia(1, 1, { x: 4, y: 4 }), casilla: { x: 4, y: 4 } }, null, { oculta });
-      return new Set(valores);
-    };
-    expect(alfas(undefined)).toEqual(new Set([1]));
-    expect(alfas(true)).toEqual(new Set([0.5]));
+  it("una oculta se ve al 50 % de transparencia y una visible, al 100 %", () => {
+    const rejilla = { columnas: 10, filas: 8, anchoCasilla: 10, altoCasilla: 10, ancho: 100, alto: 80 };
+    const opacidad = (oculta: boolean | undefined) =>
+      fichas.vistaFicha(rejilla, { instancia: instancia(1, 1, { x: 4, y: 4 }), casilla: { x: 4, y: 4 } }, "", { oculta }).opacidad;
+    expect(opacidad(undefined)).toBe(1);
+    expect(opacidad(true)).toBe(0.5);
+  });
+});
+
+describe("la ficha en el tablero (un elemento de la página)", () => {
+  const rejilla = { columnas: 10, filas: 8, anchoCasilla: 10, altoCasilla: 20, ancho: 100, alto: 160 };
+
+  it("ocupa su cuerpo en px del mapa, y tumbada gira la foto con el ancho y el alto cambiados", () => {
+    const tumbada = { ...instancia(1, 1, { x: 4, y: 4 }, { Grande: [2, 1] }), rotacion: 1, espejo: true };
+    const v = fichas.vistaFicha(rejilla, { instancia: tumbada, casilla: { x: 4, y: 4 } }, "u");
+    expect([v.w, v.h]).toEqual([10, 40]); // 1 × 2 casillas de 10 × 20
+    expect(v.foto).toEqual({ ancho: 40, alto: 10, giro: 90, espejo: true });
+    expect(v.url).toBe("u");
+  });
+
+  it("sin vida se ve en gris y medio transparente; el foco propio gana al de otro", () => {
+    const f = { instancia: instancia(1, 1, { x: 4, y: 4 }), casilla: { x: 4, y: 4 } };
+    const v = fichas.vistaFicha(rejilla, f, "", { apagada: true, fantasma: true, seleccionada: true, focoAjeno: true });
+    expect(v.gris).toBe(true);
+    expect(v.opacidad).toBeCloseTo(0.45 * 0.65);
+    expect(v.contorno).toBe("propio");
+    expect(fichas.vistaFicha(rejilla, f, "", { focoAjeno: true }).contorno).toBe("ajeno");
+    expect(fichas.vistaFicha(rejilla, f, "").contorno).toBeNull();
+  });
+
+  it("el encuadre por CSS (cover + object-position + escala con ese origen) enseña lo mismo que rectanguloVisible", async () => {
+    const { rectanguloVisible } = await import("$lib/recorteFoto");
+    const natural = { ancho: 800, alto: 500 };
+    for (const [W, H] of [[100, 100], [200, 50], [40, 160]]) {
+      for (const encuadre of [{ x: 50, y: 50, zoom: 100 }, { x: 0, y: 100, zoom: 250 }, { x: 30, y: 70, zoom: 400 }]) {
+        const css = fichas.estiloEncuadre(encuadre);
+        const [px, py] = css.posicion.split(" ").map((t) => parseFloat(t) / 100);
+        // object-fit: cover y object-position: la foto, escalada para cubrir la caja, con lo que sobra repartido según x/y
+        const s = Math.max(W / natural.ancho, H / natural.alto);
+        const izq = (W - natural.ancho * s) * px;
+        const arr = (H - natural.alto * s) * py;
+        // transform: scale(z) con transform-origin en ese mismo punto de la caja
+        const z = css.escala;
+        const L = px * W + (izq - px * W) * z;
+        const T = py * H + (arr - py * H) * z;
+        const S = s * z;
+        const v = rectanguloVisible(natural, encuadre, W / H);
+        expect(-L / S).toBeCloseTo(v.sx, 6);
+        expect(-T / S).toBeCloseTo(v.sy, 6);
+        expect(W / S).toBeCloseTo(v.ancho, 6);
+        expect(H / S).toBeCloseTo(v.alto, 6);
+      }
+    }
+  });
+
+  it("solo una foto animada (la marca .anim.webp que pone Rust) se enseña con el encuadre de la ficha; la miniatura ya viene recortada", () => {
+    expect(["imagenes/ab12.anim.webp", "imagenes/AB12.ANIM.WEBP"].map(fichas.fotoAnimada)).toEqual([true, true]);
+    expect(["imagenes/ab12.webp", "imagenes/ab12.gif", "imagenes/anim.png", "", null].map(fichas.fotoAnimada)).toEqual([false, false, false, false, false]);
+    const f = { instancia: instancia(1, 1, { x: 4, y: 4 }), casilla: { x: 4, y: 4 } };
+    f.instancia.base.foto_encuadre = { x: 20, y: 80, zoom: 200 };
+    expect(fichas.vistaFicha(rejilla, f, "u", { foto: true }).encuadre).toEqual({ ajuste: "cover", posicion: "20% 80%", escala: 2 });
+    expect(fichas.vistaFicha(rejilla, f, "u").encuadre).toEqual({ ajuste: "cover", posicion: "50% 50%", escala: 1 });
+  });
+
+  it("sin encuadre, la foto cubre la caja centrada; con «aplastar», entera y estirada", () => {
+    expect(fichas.estiloEncuadre(null)).toEqual({ ajuste: "cover", posicion: "50% 50%", escala: 1 });
+    expect(fichas.estiloEncuadre({ x: 10, y: 90, zoom: 300, aplastar: true })).toEqual({ ajuste: "fill", posicion: "50% 50%", escala: 1 });
+    expect(fichas.estiloEncuadre({ x: -5, y: 120, zoom: 900 })).toEqual({ ajuste: "cover", posicion: "0% 100%", escala: 4 });
   });
 });
 

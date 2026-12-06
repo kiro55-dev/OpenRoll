@@ -1,10 +1,9 @@
 // src/lib/fichasTablero.ts
 // Fichas (instancias) en el tablero: cuáles hay en el mapa, cuál está bajo una casilla y cómo se
 // dibujan. En el tablero todas son un cuadrado que ocupa justo las casillas de su cuerpo (girado si
-// lo está), con un borde del color de su tipo (el mismo que la forma del banco y de «Fichas activas»).
-// Las fichas con el foco dibujan además las formas de sus parámetros (rombo, círculo...).
-import { originalesAnimados } from "$lib/animacion";
-import { proporcionDeCuerpo, rectanguloVisible } from "$lib/recorteFoto";
+// lo está), con un borde del color de su tipo (el mismo que la forma del banco y de «Fichas activas»). Las fichas son elementos de la
+// página (ver `vistaFicha`); las formas de los parámetros de las fichas con el foco (rombo, círculo...) se pintan en un lienzo debajo.
+import { ZOOM_MAX, ZOOM_MIN, type Encuadre } from "$lib/recorteFoto";
 import type { Casilla, DefinicionParametro, Forma, Instancia, TipoEntidad } from "$lib/partida.svelte";
 import {
   extremos,
@@ -14,7 +13,6 @@ import {
   ocupa,
   rectanguloDe,
   type Camara,
-  type Lados,
   type RejillaTablero
 } from "$lib/tablero";
 
@@ -128,26 +126,9 @@ export function fichaEnPunto(fichas: readonly FichaEnMapa[], rejilla: RejillaTab
 }
 
 // ---------------------------------------------------------------------------
-// Imágenes (a resolución completa: se ven grandes al hacer zoom)
-// ---------------------------------------------------------------------------
-
-const imagenes = new Map<string, HTMLImageElement>();
-
-/** La imagen ya cargada de esa URL, o null mientras carga (al terminar se llama a `alCargar`). */
-export function imagenDe(url: string, alCargar: () => void): HTMLImageElement | null {
-  let img = imagenes.get(url);
-  if (!img) {
-    img = new Image();
-    img.decoding = "async";
-    img.onload = alCargar;
-    img.src = url;
-    imagenes.set(url, img);
-  }
-  return img.complete && img.naturalWidth > 0 ? img : null;
-}
-
-// ---------------------------------------------------------------------------
-// Dibujo (en px de pantalla)
+// Cómo se ve cada ficha. No se pinta en un lienzo: cada una es un elemento de la página con un <img> de su foto ORIGINAL
+// (`FichaTablero.svelte`), dentro de una capa a la que se aplica la cámara con un transform de CSS. Así el navegador anima por sí
+// solo una foto animada (GIF o WebP animado) sin que haya que saber si lo es, y mover o acercar la vista no repinta ninguna ficha.
 // ---------------------------------------------------------------------------
 
 /** Rectángulo en pantalla de una ficha en su casilla. */
@@ -158,118 +139,89 @@ export function rectanguloFicha(cam: Camara, rejilla: RejillaTablero, ficha: Fic
 }
 
 /**
- * Dibuja una ficha. Por defecto en su casilla; con `en` (esquina superior izquierda en pantalla) en
- * otro sitio, p. ej. bajo el cursor mientras se arrastra (con `sombra`, como si se levantara).
+ * ¿Esta foto es una animación? Rust guarda los WebP animados (los que salen de un GIF y los que ya venían así) como
+ * `imagenes/<hash>.anim.webp` (`imagenes::EXTENSION_ANIMADA`): es la marca con la que el front lo sabe sin mirar el contenido, y vale
+ * igual para el host y para un jugador, porque la ruta viaja con la ficha.
  */
-export function dibujarFicha(
-  ctx: CanvasRenderingContext2D,
-  cam: Camara,
-  rejilla: RejillaTablero,
-  ficha: FichaEnMapa,
-  img: HTMLImageElement | null,
-  opciones: {
-    seleccionada?: boolean;
-    /** Es el origen de la flecha del botón derecho: Enter la moverá. Se ve con el mismo contorno discontinuo de una ficha marcada. */
-    marcadaParaMover?: boolean;
-    focoAjeno?: boolean;
-    apagada?: boolean;
-    /** Instancia oculta (solo la ve el host): al 50 % de transparencia. */
-    oculta?: boolean;
-    /** Otro la está arrastrando: se ve semitransparente por donde pasa */
-    fantasma?: boolean;
-    en?: { x: number; y: number };
-    sombra?: boolean;
-  } = {}
-) {
-  const rect = rectanguloFicha(cam, rejilla, ficha);
-  const { x, y } = opciones.en ?? rect;
-  const { w, h } = rect;
-  const borde = Math.max(2, Math.min(5, Math.min(w, h) * 0.06));
-  const color = COLOR_TIPO[ficha.instancia.base.tipo] ?? "#a1a1aa";
+export const fotoAnimada = (ruta: string | null | undefined): boolean => !!ruta && /\.anim\.webp$/i.test(ruta);
 
-  ctx.save();
-  if (opciones.apagada) {
-    // Sin vida: en gris
-    ctx.globalAlpha = 0.45;
-    ctx.filter = "grayscale(100%)";
-  }
-  if (opciones.fantasma) ctx.globalAlpha *= 0.65;
-  if (opciones.oculta) ctx.globalAlpha *= 0.5;
-  if (opciones.sombra) {
-    ctx.shadowColor = "rgba(0, 0, 0, 0.55)";
-    ctx.shadowBlur = 14;
-    ctx.shadowOffsetX = 4;
-    ctx.shadowOffsetY = 6;
-  }
-  ctx.fillStyle = "#18181b";
-  ctx.fillRect(x, y, w, h);
-  ctx.shadowColor = "transparent"; // la sombra, solo del cuadrado de fondo
-
-  // La foto, girada como la ficha y recortada tipo "cover" dentro del cuadrado
-  const giro = ((ficha.instancia.rotacion ?? 0) % 4) * (Math.PI / 2);
-  const girada = (ficha.instancia.rotacion ?? 0) % 2 === 1;
-  const [ancho, alto] = girada ? [h, w] : [w, h]; // tamaño antes de girar
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(x, y, w, h);
-  ctx.clip();
-  ctx.translate(x + w / 2, y + h / 2);
-  ctx.rotate(giro);
-  // Espejo en el eje de la propia ficha (ya girada): la foto se ve de derecha a izquierda
-  if (ficha.instancia.espejo) ctx.scale(-1, 1);
-  const encuadre = ficha.instancia.base.foto_encuadre;
-  if (img && encuadre && originalesAnimados.has(img)) {
-    // Un GIF animado se dibuja entero (no su miniatura, que es un fotograma): con el encuadre que se le dio a la ficha
-    const v = rectanguloVisible({ ancho: img.naturalWidth, alto: img.naturalHeight }, encuadre, proporcionDeCuerpo(ancho, alto));
-    ctx.drawImage(img, v.sx, v.sy, v.ancho, v.alto, -ancho / 2, -alto / 2, ancho, alto);
-  } else if (img) {
-    const escala = Math.max(ancho / img.naturalWidth, alto / img.naturalHeight);
-    const sw = ancho / escala;
-    const sh = alto / escala;
-    ctx.drawImage(img, (img.naturalWidth - sw) / 2, (img.naturalHeight - sh) / 2, sw, sh, -ancho / 2, -alto / 2, ancho, alto);
-  } else {
-    // Sin foto: la inicial del nombre
-    ctx.fillStyle = color;
-    ctx.font = `bold ${Math.round(Math.min(w, h) * 0.5)}px system-ui, sans-serif`;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(ficha.instancia.base.nombre.charAt(0).toUpperCase(), 0, 0);
-  }
-  ctx.restore();
-
-  ctx.lineWidth = borde;
-  ctx.strokeStyle = color;
-  ctx.strokeRect(x + borde / 2, y + borde / 2, w - borde, h - borde);
-
-  if (opciones.focoAjeno && !opciones.seleccionada && !opciones.marcadaParaMover) {
-    // El foco de otro jugador: contorno violeta, distinto al blanco del propio
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = "#a855f7";
-    ctx.setLineDash([2, 3]);
-    ctx.strokeRect(x - 3, y - 3, w + 6, h + 6);
-  }
-  if (opciones.seleccionada || opciones.marcadaParaMover) {
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = "#fafafa";
-    ctx.setLineDash([6, 4]);
-    ctx.strokeRect(x - 3, y - 3, w + 6, h + 6);
-  }
-  ctx.restore();
+/**
+ * El encuadre de la foto de la ficha (`foto_encuadre`, el de `CajaFoto`) como CSS del <img>: con `object-fit: cover` y `object-position: x% y%`
+ * se ve justo lo de zoom 100, y escalar el <img> `zoom/100` con su origen en ese mismo punto da el rectángulo de `rectanguloVisible` (la
+ * cuenta es la misma), sin tener que saber el tamaño de la foto. Con `aplastar`, la foto entera estirada a la caja.
+ */
+export function estiloEncuadre(encuadre: Encuadre | null | undefined): { ajuste: "cover" | "fill"; posicion: string; escala: number } {
+  if (!encuadre) return { ajuste: "cover", posicion: "50% 50%", escala: 1 };
+  if (encuadre.aplastar) return { ajuste: "fill", posicion: "50% 50%", escala: 1 };
+  const pct = (v: number) => Math.min(100, Math.max(0, Number.isFinite(v) ? v : 50));
+  const zoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Number.isFinite(encuadre.zoom) ? encuadre.zoom : ZOOM_MIN));
+  return { ajuste: "cover", posicion: `${pct(encuadre.x)}% ${pct(encuadre.y)}%`, escala: zoom / 100 };
 }
 
-/** Rectángulo amarillo donde caerá la ficha que se está arrastrando. */
-export function dibujarDestino(ctx: CanvasRenderingContext2D, cam: Camara, rejilla: RejillaTablero, casilla: Casilla, lados: Lados) {
-  const r = rectanguloDe(rejilla, casilla, lados);
-  const p = mundoAPantalla(cam, r.x, r.y);
-  const w = r.w * cam.zoom;
-  const h = r.h * cam.zoom;
-  ctx.save();
-  ctx.fillStyle = "rgba(250, 204, 21, 0.18)";
-  ctx.strokeStyle = "rgba(250, 204, 21, 0.9)";
-  ctx.lineWidth = 2;
-  ctx.fillRect(p.x, p.y, w, h);
-  ctx.strokeRect(p.x + 1, p.y + 1, w - 2, h - 2);
-  ctx.restore();
+export interface OpcionesFicha {
+  seleccionada?: boolean;
+  /** Es el origen de la flecha del botón derecho: Enter la moverá. Se ve con el mismo contorno discontinuo de una ficha marcada. */
+  marcadaParaMover?: boolean;
+  focoAjeno?: boolean;
+  /** Sin vida: en gris y medio transparente. */
+  apagada?: boolean;
+  /** Instancia oculta (solo la ve el host): al 50 % de transparencia. */
+  oculta?: boolean;
+  /** Otro la está arrastrando: se ve semitransparente por donde pasa. */
+  fantasma?: boolean;
+  /** Esquina superior izquierda (px del mapa) en otro sitio que su casilla, p. ej. bajo el cursor mientras se arrastra. */
+  en?: { x: number; y: number };
+  /** Cogida: con sombra, como si se levantara. */
+  sombra?: boolean;
+  /**
+   * La imagen que se enseña es la FOTO (una animación, que no tiene miniatura de un solo fotograma) y no la miniatura: se le aplica el
+   * encuadre de la ficha. La miniatura ya viene recortada (la propia, encuadrada en el editor) o es el centro de la foto.
+   */
+  foto?: boolean;
+}
+
+/** Todo lo que hace falta para enseñar una ficha en el tablero, en px del mapa (la cámara la pone la capa). */
+export interface VistaFicha {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  color: string;
+  opacidad: number;
+  gris: boolean;
+  /** La foto antes de girarla (con el cuerpo tumbado, ancho y alto cambiados), su giro en grados y si va en espejo. */
+  foto: { ancho: number; alto: number; giro: number; espejo: boolean };
+  /** La URL de la foto original ("" sin foto: se ve la inicial). */
+  url: string;
+  encuadre: ReturnType<typeof estiloEncuadre>;
+  inicial: string;
+  /** Contorno discontinuo: el blanco del foco propio (o de la ficha que moverá la flecha) o el violeta del de otro. */
+  contorno: "propio" | "ajeno" | null;
+  sombra: boolean;
+}
+
+export function vistaFicha(rejilla: RejillaTablero, ficha: FichaEnMapa, url: string, opciones: OpcionesFicha = {}): VistaFicha {
+  const r = rectanguloDe(rejilla, ficha.casilla, ladosInstancia(ficha.instancia));
+  const { x, y } = opciones.en ?? r;
+  const rotacion = ficha.instancia.rotacion ?? 0;
+  const girada = rotacion % 2 === 1;
+  const base = ficha.instancia.base;
+  const propio = !!(opciones.seleccionada || opciones.marcadaParaMover);
+  return {
+    x,
+    y,
+    w: r.w,
+    h: r.h,
+    color: COLOR_TIPO[base.tipo] ?? "#a1a1aa",
+    opacidad: (opciones.apagada ? 0.45 : 1) * (opciones.fantasma ? 0.65 : 1) * (opciones.oculta ? 0.5 : 1),
+    gris: !!opciones.apagada,
+    foto: { ancho: girada ? r.h : r.w, alto: girada ? r.w : r.h, giro: (rotacion % 4) * 90, espejo: !!ficha.instancia.espejo },
+    url,
+    encuadre: estiloEncuadre(opciones.foto ? base.foto_encuadre : null),
+    inicial: base.nombre.charAt(0).toUpperCase(),
+    contorno: propio ? "propio" : opciones.focoAjeno ? "ajeno" : null,
+    sombra: !!opciones.sombra
+  };
 }
 
 // ---------------------------------------------------------------------------

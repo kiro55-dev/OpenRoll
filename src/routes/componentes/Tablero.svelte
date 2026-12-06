@@ -7,7 +7,7 @@
   import TextoConvirtiendo from "./comunes/TextoConvirtiendo.svelte";
   import {
     rejillaDe, pantallaAMundo, mundoAPantalla, casillaEn, casillaMasCercana, extenderRecorrido, origenAlSoltar,
-    disposicionEnCuadricula, desplazarGrupo, ladosInstancia
+    disposicionEnCuadricula, desplazarGrupo, ladosInstancia, rectanguloDe
   } from '$lib/tablero';
   import { esJugador } from '$lib/modo';
   import { partida, numeroDe, veParametro } from '$lib/partida.svelte';
@@ -16,13 +16,13 @@
   import { arrastreJugador } from '$lib/arrastreJugador.svelte';
   import { arrastreAjeno } from '$lib/arrastreAjeno.svelte';
   import {
-    fichasDelMapa, fichaEnPunto, fichasEnRectangulo, imagenDe, dibujarFicha, dibujarDestino, dibujarFormas, rectanguloFicha
+    fichasDelMapa, fichaEnPunto, fichasEnRectangulo, dibujarFormas, rectanguloFicha, vistaFicha, fotoAnimada
   } from '$lib/fichasTablero';
+  import FichaTablero from './FichaTablero.svelte';
   import { dibujarPing, dibujarRecorrido, pingVivo } from '$lib/marcasTablero';
   import { apuntarArea } from '$lib/apuntarArea.svelte';
   import { modoCreador } from '$lib/modoCreador.svelte';
   import { haySeleccion, puertaEn } from '$lib/mazmorra';
-  import { esAnimada, originalesAnimados } from '$lib/animacion';
   import { dibujarMazmorra } from '$lib/dibujoMazmorra';
   import { vistaJugador, comoJugador } from '$lib/vistaJugador.svelte';
   import { dibujarZona } from '$lib/fichasTablero';
@@ -49,13 +49,11 @@
   /** @type {HTMLDivElement} */
   let contenedor;
   /** @type {HTMLCanvasElement} */
-  let canvasFondo;
-  /** @type {HTMLCanvasElement} */
   let canvasMazmorra;
   /** @type {HTMLCanvasElement} */
   let canvasRejilla;
   /** @type {HTMLCanvasElement} */
-  let canvasFichas;
+  let canvasFormas;
   /** @type {HTMLCanvasElement} */
   let canvasMarcas;
 
@@ -69,6 +67,7 @@
   let cam = $state.raw({ x: 0, y: 0, zoom: 1 });
 
   // Un <img> del DOM no debe volverse proxy: $state.raw.
+  /** @type {HTMLImageElement | null} */
   let imagenFondo = $state.raw(null);
   let urlActual = null;
   /** @type {number | null} */
@@ -652,8 +651,8 @@
   // Pintado: cada capa se redibuja solo cuando cambia lo suyo, y como mucho 1 vez por frame.
   // Los efectos solo anotan "qué hay que pintar"; el pintado real ocurre en requestAnimationFrame.
   // ---------------------------------------------------------------------------
-  /** @type {{ fondo: any, rejilla: any }} */
-  const pendiente = { fondo: null, rejilla: null };
+  /** @type {{ rejilla: any }} */
+  const pendiente = { rejilla: null };
   // Al abrir otro mapa, las marcas del anterior no tienen sentido: se quitan (y se avisa del recorrido propio).
   /** @type {number | null} */
   let mapaDeLasMarcas = null;
@@ -699,20 +698,11 @@
     if (!rafId) rafId = requestAnimationFrame(pintar);
   }
 
-  // Depende de: imagen, mapa, cámara y tamaño del tablero.
-  $effect(() => {
-    const { w, h } = dimsMundo();
-    pendiente.fondo = { img: imagenFondo, w, h, cam, ancho, alto, dpr, animado: fondoAnimado };
-    programar();
-  });
-
-  // Un fondo animado (GIF o WebP animado) no se dibuja en el lienzo, que solo tendría un fotograma: va en un <img> de la página
-  // detrás de los lienzos, que el navegador anima él solo. La cámara se le aplica con un transform de CSS (no se repinta nada).
-  let deteccionAnimada = $state(0); // sube cuando se sabe si un WebP está animado
-  const fondoAnimado = $derived.by(() => {
-    void deteccionAnimada;
-    return esAnimada(mapa?.url_imagen_fondo, () => deteccionAnimada++);
-  });
+  // El fondo del mapa y las fichas no se pintan en lienzos: son elementos de la página (un <img> del fondo y uno por ficha) dentro de
+  // capas «del mundo», en px del mapa, a las que se aplica la cámara con un transform de CSS. Mover o acercar la vista solo cambia ese
+  // transform (no se repinta ni se recoloca nada) y el navegador anima solo una imagen animada (GIF o WebP animado), sin tener que
+  // saber si lo es. `--zoom` deja a las fichas medir el borde y el contorno en px de pantalla.
+  const transformCamara = $derived(`translate(${cam.x}px, ${cam.y}px) scale(${cam.zoom})`);
 
   // Casillas del mapa (lo mismo que calcula Rust en tablero.rs). Se usa el tamaño que se está
   // editando, aunque aún no se haya guardado, para ver el cambio al momento.
@@ -778,53 +768,21 @@
     });
   });
 
-  // Capa de fichas: depende de las instancias del mapa, la selección, la cámara y el arrastre en curso.
-  let fichasPendientes = true;
+  // Capa de las formas de los parámetros de las fichas con el foco (debajo de todas las fichas): depende de las instancias del mapa,
+  // la selección, sus valores, la cámara y el tamaño del tablero.
+  let formasPendientes = true;
   $effect(() => {
-    void [fichas, origenRecorrido, partida.idsSeleccionados, partida.idsFocoAjeno, partida.definiciones, cam, ancho, alto, dpr, casillas, arrastre.actual, arrastreAjeno.piezas];
+    void [fichas, partida.idsSeleccionados, partida.definiciones, cam, ancho, alto, dpr, casillas];
     void Object.values(partida.valoresPendientes); // los radios siguen a la rueda
     void Object.values(partida.valoresEnVuelo).map((e) => e.valor); // y a lo que está en camino hacia el host
-    // Las miniaturas se piden aquí y se leen para que, al llegar, se repinten las fichas
-    const a = arrastre.actual;
-    const bases = fichas.map((f) => f.instancia.base);
-    if (a) bases.push(baseDe(a.origen));
-    for (const b of bases) {
-      miniaturas.asegurarFicha(b);
-      void miniaturas.deFicha(b);
-    }
-    fichasPendientes = true;
+    formasPendientes = true;
     programar();
   });
 
-  /** Alguna ficha dibujada en el último pintado lleva un GIF: hay que seguir repintando para que se mueva. */
-  let hayFotosAnimadas = false;
-
-  function pintarFichas() {
-    hayFotosAnimadas = false;
-    const ctx = prepararCanvas(canvasFichas, ancho, alto, dpr);
+  // Se quedan donde estaba la ficha aunque se esté arrastrando: así se ve hasta dónde puede llegar.
+  function pintarFormas() {
+    const ctx = prepararCanvas(canvasFormas, ancho, alto, dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0); // en px de pantalla
-    const repintar = () => {
-      fichasPendientes = true;
-      programar();
-    };
-    // La foto de la ficha es su miniatura (la misma que usa todo lo demás); null hasta que esté lista
-    /** @param {import("$lib/partida.svelte").Entidad} base */
-    const imagen = (base) => {
-      // Un GIF se dibuja el original (con su animación) en vez de la miniatura, que es un solo fotograma
-      if (esAnimada(base.foto_url, repintar)) {
-        hayFotosAnimadas = true;
-        const original = imagenDe(urlDeImagen(base.foto_url), repintar);
-        if (original) {
-          originalesAnimados.add(original);
-          return original;
-        }
-      }
-      const url = base.foto_url ? miniaturas.deFicha(base) : '';
-      return url ? imagenDe(url, repintar) : null;
-    };
-
-    // 1. Las formas de los parámetros de las fichas con foco (debajo de todas las fichas). Se quedan
-    //    donde estaba la ficha aunque se esté arrastrando: así se ve hasta dónde puede llegar.
     for (const f of fichas) {
       if (!partida.estaSeleccionada(f.instancia.id_instancia)) continue;
       const base = f.instancia.base;
@@ -834,26 +792,61 @@
         (d) => numeroDe(base, d.id)
       );
     }
+  }
 
-    // 2. Las fichas (la que se arrastra no se dibuja en su sitio: va bajo el cursor)
-    for (const f of fichas) {
-      if (arrastre.arrastrando(f.instancia.id_instancia)) continue;
+  // Las miniaturas de las fichas del tablero se piden aquí (y se leen, para que al llegar se vean)
+  $effect(() => {
+    const a = arrastre.actual;
+    const bases = fichas.map((f) => f.instancia.base);
+    if (a) bases.push(baseDe(a.origen));
+    for (const b of bases) if (!fotoAnimada(b.foto_url)) miniaturas.asegurarFicha(b);
+  });
+
+  // La imagen de una ficha en el tablero, la que conviene: su miniatura (la propia, encuadrada en el editor, o la automática; la misma
+  // que ven el banco y «Fichas activas») o, si la foto es una animación (WebP animado, que Rust ya redujo al importar y marcó), la foto
+  // misma, que el navegador anima, con el encuadre de la ficha por CSS.
+  /** @param {import("$lib/partida.svelte").Entidad} base */
+  const fotoDe = (base) => {
+    const animada = fotoAnimada(base.foto_url);
+    return {
+      url: !base.foto_url ? '' : animada ? urlDeImagen(base.foto_url) : miniaturas.deFicha(base),
+      foto: animada
+    };
+  };
+  // Las que se están arrastrando, como texto: así mover el ratón durante el arrastre no rehace las demás fichas (un $derived de un texto
+  // solo avisa si cambia)
+  const arrastradas = $derived(
+    arrastre.actual ? fichas.filter((f) => arrastre.arrastrando(f.instancia.id_instancia)).map((f) => f.instancia.id_instancia).join(',') : ''
+  );
+
+  // Las fichas del mapa en su sitio, en orden de dibujo (la última, encima). La que se arrastra no está: va bajo el cursor (`enArrastre`)
+  const dibujadas = $derived.by(() => {
+    const id = idMapa();
+    const fuera = new Set(arrastradas.split(','));
+    return fichas.flatMap((f) => {
+      const i = f.instancia;
+      if (fuera.has(String(i.id_instancia))) return [];
       // Si otro la está arrastrando, se ve por donde pasa (su posición real no cambia hasta que la suelte)
-      const porDondePasa = arrastreAjeno.de(f.instancia.id_instancia, idMapa());
+      const porDondePasa = arrastreAjeno.de(i.id_instancia, id);
       const enTransito = !!porDondePasa && (porDondePasa.x !== f.casilla.x || porDondePasa.y !== f.casilla.y);
-      dibujarFicha(ctx, cam, casillas, enTransito ? { instancia: f.instancia, casilla: /** @type {any} */ (porDondePasa) } : f, imagen(f.instancia.base), {
-        seleccionada: partida.estaSeleccionada(f.instancia.id_instancia),
-        marcadaParaMover: origenRecorrido === f.instancia.id_instancia && partida.controla(f.instancia),
-        focoAjeno: partida.idsFocoAjeno.includes(f.instancia.id_instancia),
-        apagada: partida.estaCaida(f.instancia),
-        oculta: !!f.instancia.oculto,
+      const imagen = fotoDe(i.base);
+      const v = vistaFicha(casillas, enTransito ? { instancia: i, casilla: /** @type {any} */ (porDondePasa) } : f, imagen.url, {
+        foto: imagen.foto,
+        seleccionada: partida.estaSeleccionada(i.id_instancia),
+        marcadaParaMover: origenRecorrido === i.id_instancia && partida.controla(i),
+        focoAjeno: partida.idsFocoAjeno.includes(i.id_instancia),
+        apagada: partida.estaCaida(i),
+        oculta: !!i.oculto,
         fantasma: enTransito
       });
-    }
+      return [{ clave: i.id_instancia, v }];
+    });
+  });
 
-    // 3. Lo que se arrastra sobre el tablero: dónde caerá (amarillo) y la ficha "cogida" bajo el cursor
+  // Lo que se arrastra sobre el tablero (px del mapa): dónde caerá (amarillo) y la ficha "cogida" bajo el cursor, con las demás del grupo
+  const enArrastre = $derived.by(() => {
     const a = arrastre.actual;
-    if (!a || a.zona !== 'tablero') return;
+    if (!a || a.zona !== 'tablero' || !contenedor) return null;
     const destino = arrastre.casillaActual();
     const instancia = 'instancia' in a.origen ? a.origen.instancia : fichaDeEntidad(baseDe(a.origen));
     // Las demás del grupo (si se arrastran varias del tablero), con su casilla de ahora
@@ -862,36 +855,55 @@
       .flatMap((i) => (casillaDe(i) ? [{ instancia: i, casilla: /** @type {any} */ (casillaDe(i)) }] : []));
     const casillaCogida = casillaDe(instancia);
 
+    /** @type {{ x: number, y: number, w: number, h: number }[]} */
+    let destinos = [];
     if (destino && destino.id_mapa === idMapa()) {
       if ('entidades' in a.origen) {
         // Varias fichas del banco: dónde caerá cada una (la misma cuadrícula que hará Rust)
         const lados = a.origen.entidades.map(ladosDeEntidad);
-        disposicionEnCuadricula(casillas, destino.casilla, lados).forEach((c, k) => dibujarDestino(ctx, cam, casillas, c, lados[k]));
+        destinos = disposicionEnCuadricula(casillas, destino.casilla, lados).map((c, k) => rectanguloDe(casillas, c, lados[k]));
       } else if (otras.length > 0 && casillaCogida) {
         // Un grupo del tablero: todas se desplazan lo mismo que la cogida (lo mismo que hará Rust)
         const grupo = [{ instancia, casilla: casillaCogida }, ...otras].map((f) => ({ casilla: f.casilla, lados: ladosInstancia(f.instancia) }));
         const dx = destino.casilla.x - casillaCogida.x;
         const dy = destino.casilla.y - casillaCogida.y;
-        desplazarGrupo(casillas, grupo, dx, dy).forEach((c, k) => dibujarDestino(ctx, cam, casillas, c, grupo[k].lados));
+        destinos = desplazarGrupo(casillas, grupo, dx, dy).map((c, k) => rectanguloDe(casillas, c, grupo[k].lados));
       } else {
-        dibujarDestino(ctx, cam, casillas, destino.casilla, a.lados);
+        destinos = [rectanguloDe(casillas, destino.casilla, a.lados)];
       }
     }
 
+    // La esquina de la cogida, para que el punto por el que se cogió quede bajo el cursor
     const caja = contenedor.getBoundingClientRect();
-    const w = a.lados[0] * casillas.anchoCasilla * cam.zoom;
-    const h = a.lados[1] * casillas.altoCasilla * cam.zoom;
+    const p = pantallaAMundo(cam, a.x - caja.left, a.y - caja.top);
     const agarre = a.agarre ?? { x: 0.5, y: 0.5 };
-    const en = { x: a.x - caja.left - agarre.x * w, y: a.y - caja.top - agarre.y * h };
+    const en = { x: p.x - agarre.x * a.lados[0] * casillas.anchoCasilla, y: p.y - agarre.y * a.lados[1] * casillas.altoCasilla };
+    const cogidas = [];
     // Las demás del grupo van "cogidas" con ella, a la misma distancia que tienen en el tablero
     if (casillaCogida) {
-      const origen = rectanguloFicha(cam, casillas, { instancia, casilla: casillaCogida });
+      const origen = rectanguloDe(casillas, casillaCogida, ladosInstancia(instancia));
       for (const f of otras) {
-        const r = rectanguloFicha(cam, casillas, f);
-        dibujarFicha(ctx, cam, casillas, f, imagen(f.instancia.base), { en: { x: en.x + r.x - origen.x, y: en.y + r.y - origen.y }, sombra: true, oculta: !!f.instancia.oculto });
+        const r = rectanguloDe(casillas, f.casilla, ladosInstancia(f.instancia));
+        cogidas.push({
+          clave: f.instancia.id_instancia,
+          v: conFoto(f, { en: { x: en.x + r.x - origen.x, y: en.y + r.y - origen.y }, sombra: true, oculta: !!f.instancia.oculto })
+        });
       }
     }
-    dibujarFicha(ctx, cam, casillas, { instancia, casilla: { x: 0, y: 0 } }, imagen(instancia.base), { en, sombra: true, oculta: a.oculto || !!instancia.oculto });
+    cogidas.push({
+      clave: instancia.id_instancia,
+      v: conFoto({ instancia, casilla: { x: 0, y: 0 } }, { en, sombra: true, oculta: a.oculto || !!instancia.oculto })
+    });
+    return { destinos, cogidas };
+  });
+
+  /**
+   * @param {{ instancia: import("$lib/partida.svelte").Instancia, casilla: import("$lib/partida.svelte").Casilla }} f
+   * @param {import("$lib/fichasTablero").OpcionesFicha} opciones
+   */
+  function conFoto(f, opciones) {
+    const imagen = fotoDe(f.instancia.base);
+    return vistaFicha(casillas, f, imagen.url, { ...opciones, foto: imagen.foto });
   }
 
   // Una ficha del banco aún sin instancia, para poder dibujarla igual que una instancia
@@ -966,13 +978,7 @@
 
   function pintar() {
     rafId = 0;
-    if (!canvasFondo || !canvasMazmorra || !canvasRejilla || !canvasFichas || !canvasMarcas) return;
-
-    const f = pendiente.fondo;
-    if (f && f.ancho && f.alto) {
-      pendiente.fondo = null;
-      pintarFondo(f);
-    }
+    if (!canvasMazmorra || !canvasRejilla || !canvasFormas || !canvasMarcas) return;
 
     if (mazmorraPendiente && ancho && alto) {
       mazmorraPendiente = false;
@@ -987,14 +993,9 @@
       dibujarRejilla(ctx, r.cam, r.casillas, r.ancho, r.alto, r.estilo);
     }
 
-    if (fichasPendientes && ancho && alto) {
-      fichasPendientes = false;
-      pintarFichas();
-      // Fichas con un GIF: siguiente fotograma
-      if (hayFotosAnimadas) {
-        fichasPendientes = true;
-        programar();
-      }
+    if (formasPendientes && ancho && alto) {
+      formasPendientes = false;
+      pintarFormas();
     }
 
     if ((marcasPendientes || pings.length) && ancho && alto) {
@@ -1016,19 +1017,6 @@
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     return ctx;
-  }
-
-  function pintarFondo(f) {
-    const ctx = prepararCanvas(canvasFondo, f.ancho, f.alto, f.dpr);
-    if (f.animado && f.img) return; // el <img> animado hace de fondo
-    ctx.setTransform(f.dpr * f.cam.zoom, 0, 0, f.dpr * f.cam.zoom, f.dpr * f.cam.x, f.dpr * f.cam.y);
-    if (f.img) {
-      ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(f.img, 0, 0, f.w, f.h);
-    } else {
-      ctx.fillStyle = '#1e1e1e';
-      ctx.fillRect(0, 0, f.w, f.h);
-    }
   }
 
   /**
@@ -1173,21 +1161,31 @@
   oncontextmenu={(e) => e.preventDefault()}
   ondblclick={() => ajustarVista()}
 >
-  <canvas bind:this={canvasFondo}></canvas>
-  {#if fondoAnimado && imagenFondo && mapa?.url_imagen_fondo}
-    <img
-      class="fondo-animado"
-      alt=""
-      draggable="false"
-      src={urlDeImagen(mapa.url_imagen_fondo)}
-      style:width="{mapa.ancho || 1000}px"
-      style:height="{mapa.alto || 1000}px"
-      style:transform="translate({cam.x}px, {cam.y}px) scale({cam.zoom})"
-    />
-  {/if}
+  <!-- El fondo: su imagen (ya cargada) o, sin imagen, un gris del tamaño del mapa -->
+  <div class="capa-mundo" style:transform={transformCamara}>
+    {#if imagenFondo}
+      <img class="fondo" alt="" draggable="false" src={imagenFondo.src} style:width="{mapa?.ancho || 1000}px" style:height="{mapa?.alto || 1000}px" />
+    {:else}
+      <div class="fondo vacio" style:width="{mapa?.ancho || 1000}px" style:height="{mapa?.alto || 1000}px"></div>
+    {/if}
+  </div>
   <canvas bind:this={canvasMazmorra}></canvas>
   <canvas bind:this={canvasRejilla}></canvas>
-  <canvas bind:this={canvasFichas}></canvas>
+  <canvas bind:this={canvasFormas}></canvas>
+  <!-- Las fichas, en orden de dibujo, y encima lo que se arrastra: dónde caerá (amarillo) y las fichas cogidas -->
+  <div class="capa-mundo" style:transform={transformCamara} style:--zoom={cam.zoom}>
+    {#each dibujadas as d (d.clave)}
+      <FichaTablero v={d.v} />
+    {/each}
+    {#if enArrastre}
+      {#each enArrastre.destinos as r, k (k)}
+        <div class="destino" style:left="{r.x}px" style:top="{r.y}px" style:width="{r.w}px" style:height="{r.h}px"></div>
+      {/each}
+      {#each enArrastre.cogidas as d (d.clave)}
+        <FichaTablero v={d.v} />
+      {/each}
+    {/if}
+  </div>
   <canvas bind:this={canvasMarcas}></canvas>
   {#if apuntarArea.actual}
     <div class="aviso-apuntar">
@@ -1237,9 +1235,16 @@
   .tablero.arrastrando {
     cursor: grabbing;
   }
-  /* El fondo animado: del tamaño del mapa en unidades de mundo, y la cámara (posición y zoom) como transform */
-  .fondo-animado {
-    position: absolute; left: 0; top: 0; max-width: none; transform-origin: 0 0; pointer-events: none; user-select: none;
+  /* Capas en px del mapa: la cámara (posición y zoom) es su transform. No recogen el ratón: los eventos los gestiona el contenedor */
+  .capa-mundo {
+    position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; pointer-events: none; user-select: none;
+  }
+  .fondo { position: absolute; left: 0; top: 0; max-width: none; display: block; }
+  .fondo.vacio { background: #1e1e1e; }
+  /* Dónde caerá la ficha que se arrastra (el borde mide 2 px en pantalla con cualquier zoom) */
+  .destino {
+    position: absolute; box-sizing: border-box; background: rgba(250, 204, 21, 0.18);
+    border: calc(2px / var(--zoom)) solid rgba(250, 204, 21, 0.9);
   }
   canvas {
     position: absolute;

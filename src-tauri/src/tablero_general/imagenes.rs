@@ -69,6 +69,32 @@ fn webp_sin_perdidas(bytes: &[u8]) -> bool {
     sin_perdidas
 }
 
+/// ¿Es un WebP ANIMADO (chunk `ANIM`/`ANMF`)? Solo mira las cabeceras de los chunks.
+fn webp_animado(bytes: &[u8]) -> bool {
+    if bytes.len() < 12 || &bytes[..4] != b"RIFF" || &bytes[8..12] != b"WEBP" {
+        return false;
+    }
+    let mut pos = 12;
+    while pos + 8 <= bytes.len() {
+        let tam = u32::from_le_bytes([bytes[pos + 4], bytes[pos + 5], bytes[pos + 6], bytes[pos + 7]]) as usize;
+        if matches!(&bytes[pos..pos + 4], b"ANIM" | b"ANMF") {
+            return true;
+        }
+        pos = pos.saturating_add(8 + tam + (tam & 1));
+    }
+    false
+}
+
+/// Extensión con la que se guarda un WebP animado: `imagenes/<hash>.anim.webp`. Es la marca con la que el front sabe, sin mirar el
+/// contenido, que esa foto se mueve y que en el tablero hay que enseñar ella y no su miniatura (que es un solo fotograma): espejo de
+/// `fotoAnimada` en `src/lib/fichasTablero.ts`. Para un jugador funciona igual, porque la ruta viaja con la ficha.
+pub const EXTENSION_ANIMADA: &str = "anim.webp";
+
+/// ¿Esta ruta de imagen es una animación guardada por `guardar_imagen`?
+pub fn es_animada(ruta: &str) -> bool {
+    ruta.to_ascii_lowercase().ends_with(".anim.webp")
+}
+
 // ---------------------------------------------------------------------------
 // GIF animado → WebP animado
 // ---------------------------------------------------------------------------
@@ -79,6 +105,9 @@ fn webp_sin_perdidas(bytes: &[u8]) -> bool {
 pub const RESOLUCION_MAX_ANIMACION_FICHA: u32 = 480;
 /// Del fondo de un mapa:
 pub const RESOLUCION_MAX_ANIMACION_MAPA: u32 = 1440;
+/// Resolución máxima (lado MENOR, px) del fondo de un mapa que no es una animación: al importarlo se reduce a esto (conservando la
+/// proporción, sin agrandar) y el tablero usa siempre esa imagen ya reducida. PARA EXPERIMENTAR: cambia el valor y recompila.
+pub const RESOLUCION_MAX_MAPA: u32 = 1440;
 /// Calidad (0-100) del WebP animado (con pérdida).
 pub const CALIDAD_WEBP_ANIMADO: f32 = 80.0;
 /// Topes para que un GIF enorme no cuelgue ni gaste toda la memoria: más fotogramas, o más píxeles en total (los de entrada o los de
@@ -150,9 +179,23 @@ pub fn gif_a_webp_animado(bytes: &[u8], resolucion_max: u32) -> Result<Option<Ve
 /// El fondo de un mapa convertido a WebP (respetando la orientación EXIF y la transparencia). `None` si no se puede
 /// (no decodifica, demasiado grande para WebP...): entonces se guarda el original.
 fn mapa_a_webp(origen: &Path) -> Option<(Vec<u8>, image::DynamicImage)> {
-    let imagen = crate::tablero_general::miniaturas::decodificar(origen)?;
+    let imagen = reducir_a(crate::tablero_general::miniaturas::decodificar(origen)?, RESOLUCION_MAX_MAPA);
     let webp = imagen_a_webp(&imagen)?;
     Some((webp, imagen))
+}
+
+/// La imagen con su lado MENOR a lo sumo `maximo` px (conservando la proporción; nunca se agranda).
+fn reducir_a(imagen: image::DynamicImage, maximo: u32) -> image::DynamicImage {
+    use image::GenericImageView;
+    let (ancho, alto) = imagen.dimensions();
+    let menor = ancho.min(alto);
+    if menor <= maximo || menor == 0 {
+        return imagen;
+    }
+    let escala = f64::from(maximo) / f64::from(menor);
+    let nuevo_ancho = ((f64::from(ancho) * escala).round() as u32).max(1);
+    let nuevo_alto = ((f64::from(alto) * escala).round() as u32).max(1);
+    imagen.resize_exact(nuevo_ancho, nuevo_alto, image::imageops::FilterType::Lanczos3)
 }
 
 /// Una imagen ya decodificada, codificada como WebP con pérdida a `CALIDAD_WEBP_MAPA`. `None` si no cabe en WebP.
@@ -231,7 +274,12 @@ pub fn importar(dir_datos: &Path, origen: &Path, uso: Uso) -> Result<String, Str
 
     // El fondo de un mapa se guarda como WebP con pérdida. Un WebP que ya es con pérdida se deja como está (recomprimirlo
     // perdería calidad dos veces); uno sin pérdidas sí se comprime.
-    let ya_comprimido = ext == "webp" && !fs::read(origen).is_ok_and(|b| webp_sin_perdidas(&b));
+    // (si es más grande que `RESOLUCION_MAX_MAPA`, se reduce igual: se vuelve a comprimir una vez)
+    let ya_comprimido = ext == "webp"
+        && fs::read(origen).is_ok_and(|b| {
+            let cabe = dimensiones_de_bytes(&b).is_some_and(|(w, h)| w.min(h) <= RESOLUCION_MAX_MAPA);
+            webp_animado(&b) || (!webp_sin_perdidas(&b) && cabe)
+        });
     if uso == Uso::Mapa && !ya_comprimido {
         if let Some((webp, imagen)) = mapa_a_webp(origen) {
             let ruta = guardar_imagen(dir_datos, &webp, "webp")?;
@@ -253,6 +301,8 @@ pub fn importar(dir_datos: &Path, origen: &Path, uso: Uso) -> Result<String, Str
 
 /// Escribe la imagen en `<dir_datos>/imagenes/<hash>.<ext>` (si no estaba ya) y devuelve su ruta relativa.
 fn guardar_imagen(dir_datos: &Path, bytes: &[u8], ext: &str) -> Result<String, String> {
+    // Un WebP animado lleva su marca en el nombre (ver `EXTENSION_ANIMADA`)
+    let ext = if ext == "webp" && webp_animado(bytes) { EXTENSION_ANIMADA } else { ext };
     let hash = format!("{:x}", Sha256::digest(bytes));
     let nombre = format!("{}.{}", &hash[..32], ext);
 
@@ -461,13 +511,49 @@ mod tests {
     }
 
     #[test]
+    fn un_mapa_estatico_se_reduce_a_la_resolucion_maxima_y_uno_pequeno_no() {
+        let datos = dir_temporal("img_reduce");
+        let origen = dir_temporal("img_reduce_o");
+        fs::create_dir_all(&origen).unwrap();
+        // Lado menor 2000 > 1440: se reduce conservando la proporción (3000×2000 → 2160×1440)
+        image::RgbaImage::from_pixel(3000, 2000, image::Rgba([10, 120, 200, 255])).save(origen.join("grande.png")).unwrap();
+        image::RgbaImage::from_pixel(800, 600, image::Rgba([10, 120, 200, 255])).save(origen.join("pequena.png")).unwrap();
+        let grande = importar(&datos, &origen.join("grande.png"), Uso::Mapa).unwrap();
+        assert_eq!(dimensiones(&datos, &grande), Some((2160, RESOLUCION_MAX_MAPA as u16)));
+        let pequena = importar(&datos, &origen.join("pequena.png"), Uso::Mapa).unwrap();
+        assert_eq!(dimensiones(&datos, &pequena), Some((800, 600)), "nunca se agranda");
+        // Un WebP con pérdidas pero demasiado grande también se reduce (uno que cabe se deja tal cual: otro test)
+        let enorme = image::RgbaImage::from_pixel(2000, 1600, image::Rgba([10, 120, 200, 255]));
+        let webp = webp::Encoder::from_rgba(enorme.as_raw(), 2000, 1600).encode(80.0).to_vec();
+        fs::write(origen.join("enorme.webp"), &webp).unwrap();
+        let ruta = importar(&datos, &origen.join("enorme.webp"), Uso::Mapa).unwrap();
+        assert_eq!(dimensiones(&datos, &ruta), Some((1800, RESOLUCION_MAX_MAPA as u16)));
+        assert!(!es_animada(&ruta));
+    }
+
+    #[test]
+    fn un_webp_animado_que_ya_viene_asi_se_guarda_con_la_marca() {
+        let datos = dir_temporal("img_anim_marca");
+        let origen = dir_temporal("img_anim_marca_o");
+        fs::create_dir_all(&origen).unwrap();
+        let animado = gif_a_webp_animado(&gif_de(3, 64, 32), 480).unwrap().unwrap();
+        assert!(webp_animado(&animado));
+        fs::write(origen.join("a.webp"), &animado).unwrap();
+        let ruta = importar(&datos, &origen.join("a.webp"), Uso::Ficha).unwrap();
+        assert!(es_animada(&ruta), "{ruta}");
+        assert_eq!(fs::read(datos.join(&ruta)).unwrap(), animado, "tal cual");
+        let quieto = webp::Encoder::from_rgba(&[0u8; 4 * 16 * 16], 16, 16).encode(80.0).to_vec();
+        assert!(!webp_animado(&quieto) && !webp_animado(b"nada"));
+    }
+
+    #[test]
     fn el_gif_animado_de_un_mapa_o_una_ficha_se_guarda_como_webp_animado() {
         let datos = dir_temporal("img_gif");
         let origen = dir_temporal("img_gif_o");
         fs::create_dir_all(&origen).unwrap();
         fs::write(origen.join("anim.gif"), gif_de(3, 64, 32)).unwrap();
         let mapa = importar(&datos, &origen.join("anim.gif"), Uso::Mapa).unwrap();
-        assert!(mapa.ends_with(".webp"), "{mapa}");
+        assert!(mapa.ends_with(".anim.webp") && es_animada(&mapa), "lleva la marca de animada: {mapa}");
         assert!(fs::read(datos.join(&mapa)).unwrap().windows(4).any(|w| w == b"ANMF"));
         assert_eq!(dimensiones(&datos, &mapa), Some((64, 32)));
         let mini = crate::tablero_general::miniaturas::ruta_miniatura(&mapa, crate::tablero_general::miniaturas::Tipo::Mapa).unwrap();
