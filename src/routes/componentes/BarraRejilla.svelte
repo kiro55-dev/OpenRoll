@@ -224,7 +224,10 @@
     padding: 2px 4px;
   }
   .porcentaje { min-width: 32px; text-align: right; }
-  .btn-lapiz { background: none; border: 1px solid transparent; border-radius: 4px; border-color: #52525b ; cursor: pointer; font-size: 16px; padding: 1px 4px; color: #d4d4d8;}
+  .btn-lapiz {
+    background: none; border: 1px solid #52525b; border-radius: 4px; cursor: pointer; color: #d4d4d8;
+    width: 32px; height: 30px; padding: 0; display: flex; align-items: center; justify-content: center;
+  }
   .btn-lapiz.activo { background: #3b2f12; border-color: #f59e0b; }
   /* Una sola fila de botones: sitio fijo, nunca se mueven */
   .herramientas {

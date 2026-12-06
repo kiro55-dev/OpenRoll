@@ -29,7 +29,7 @@
 
   <div class="contenido">
     <div class="nombre">
-      <span class="icono"><IconoHerramienta herramienta={herramienta.id} icono={herramienta.icono} tam={16} /></span>
+      <span class="icono"><IconoHerramienta herramienta={herramienta.id} icono={herramienta.icono} tam={20} /></span>
       <span>{herramienta.nombre}</span>
     </div>
     <p class="ayuda-herramienta">{herramienta.ayuda}</p>
@@ -253,8 +253,12 @@
     flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 7px;
     background: #18181b; border: 1px solid #27272a; border-radius: 6px; padding: 8px;
   }
-  .nombre { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: #f4f4f5; }
-  .icono { width: 22px; display: inline-flex; justify-content: center; font-size: 15px; }
+  .nombre { display: flex; align-items: center; gap: 10px; font-size: 13px; font-weight: 600; color: #f4f4f5; }
+  /* Con el mismo recuadro que su botón de la barra, para que no parezca una caja de colisión */
+  .icono {
+    width: 36px; height: 34px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; font-size: 19px;
+    background: #18181b; color: #e4e4e7; border: 1px solid #3f3f46; border-radius: 4px;
+  }
   .ayuda-herramienta { margin: 0; font-size: 11px; line-height: 1.35; color: #a1a1aa; }
   .fila { display: flex; align-items: center; gap: 6px; }
   .fila label { width: 74px; flex-shrink: 0; color: #a1a1aa; }

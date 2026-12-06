@@ -16,6 +16,11 @@
     <rect x="5" y="3" width="2" height="16" />
     <path d="M7 3 A 12 12 0 0 1 19 15 L 19 19" stroke-linecap="round" />
   </svg>
+{:else if herramienta === "muros"}
+  <svg width={tam} height={tam} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <!-- Un trozo de muro: una barra gruesa, centrada -->
+    <rect x="9" y="3" width="6" height="18" rx="0.5" />
+  </svg>
 {:else if herramienta === "inicial"}
   <svg width={tam} height={tam} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
     <!-- El marco de la puerta y la flecha que entra -->
