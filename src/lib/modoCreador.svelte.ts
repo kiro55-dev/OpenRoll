@@ -13,6 +13,7 @@
 // controles de estilo: mientras se arrastra uno (`previsualizar`) el cambio se ve en `vistaPrevia`, solo en pantalla, y al soltarlo
 // (`cambiarX`) va a Rust.
 // Los muros no tienen transparencia: la opacidad es solo del suelo.
+import { vistaJugador } from "$lib/vistaJugador.svelte";
 import { partida, type Casilla } from "$lib/partida.svelte";
 import { casillaEn, casillaMasCercana, pasosEntre, type RejillaTablero } from "$lib/tablero";
 import {
@@ -129,6 +130,8 @@ class ModoCreador {
   herramienta = $state<Herramienta>("suelo");
   estiloSuelo = $state({ color: "#6b5b45", opacidad: 1 });
   estiloMuro = $state({ color: "#1c1917", grosor: 4 });
+  /** Las puertas tienen su propio color (azul al principio), independiente del de los muros. */
+  estiloPuerta = $state({ color: "#0ea5e9", grosor: 4 });
   /** Radio (m) de las luces nuevas. */
   radioLuz = $state(9);
   /** Capas que se ven en el modo creador. */
@@ -156,7 +159,11 @@ class ModoCreador {
 
   alternar() {
     if (this.activo) this.apagar();
-    else this.activo = true;
+    else {
+      // Dibujar la mazmorra no es compatible con ver lo que ven los jugadores: la vista jugador se quita
+      vistaJugador.apagar();
+      this.activo = true;
+    }
   }
 
   apagar() {
@@ -338,7 +345,8 @@ class ModoCreador {
         );
         if (!bordes.length) return null;
         if (t.herramienta === "muros") return { Muros: { bordes, estilo: poner ? this.estiloDeMuro : null } };
-        return { Puertas: { bordes, estilo: this.estiloDeMuro, puerta: poner } };
+        // Al quitar la puerta el borde se queda como un muro del estilo de los muros
+        return { Puertas: { bordes, estilo: poner ? this.estiloDePuerta : this.estiloDeMuro, puerta: poner } };
       }
       default:
         return null;
@@ -395,6 +403,11 @@ class ModoCreador {
     await partida.editarMazmorra({ Borrar: { ...partes, muro: this.estiloDeMuro } });
   }
 
+  /** El estilo de las puertas nuevas: siempre opacas. */
+  get estiloDePuerta(): EstiloMuro {
+    return { color: rgba(this.estiloPuerta.color, 1), grosor: this.estiloPuerta.grosor };
+  }
+
   // ------------------------------------------------------------------
   // Estilo (el panel de parámetros de la herramienta)
   // ------------------------------------------------------------------
@@ -411,7 +424,8 @@ class ModoCreador {
       return { ...comun, ver: { color: s.casillas.size + s.bordes.size > 0, opacidad: s.casillas.size > 0, grosor: s.bordes.size > 0, radio: s.luces.size > 0 } };
     }
     if (h === "suelo") return { ...this.estiloSuelo, grosor: null, radio: null, ver: { color: true, opacidad: true, grosor: false, radio: false } };
-    if (h === "muros" || h === "puertas") return { ...this.estiloMuro, opacidad: null, radio: null, ver: { color: true, opacidad: false, grosor: true, radio: false } };
+    if (h === "puertas") return { ...this.estiloPuerta, opacidad: null, radio: null, ver: { color: true, opacidad: false, grosor: true, radio: false } };
+    if (h === "muros") return { ...this.estiloMuro, opacidad: null, radio: null, ver: { color: true, opacidad: false, grosor: true, radio: false } };
     if (h === "luz" && this.seleccion.luces.size) return { color: null, opacidad: null, grosor: null, radio: estiloComun(this.mazmorra, this.seleccion).radio, ver: { color: false, opacidad: false, grosor: false, radio: true } };
     if (h === "luz") return { color: null, opacidad: null, grosor: null, radio: this.radioLuz, ver: { color: false, opacidad: false, grosor: false, radio: true } };
     return { color: null, opacidad: null, grosor: null, radio: null, ver: { color: false, opacidad: false, grosor: false, radio: false } };
@@ -449,10 +463,14 @@ class ModoCreador {
   #ponerEnHerramienta(cambio: CambioEstilo, hex?: string) {
     if (hex !== undefined) {
       if (this.herramienta === "suelo") this.estiloSuelo.color = hex;
-      else if (this.herramienta === "muros" || this.herramienta === "puertas") this.estiloMuro.color = hex;
+      else if (this.herramienta === "muros") this.estiloMuro.color = hex;
+      else if (this.herramienta === "puertas") this.estiloPuerta.color = hex;
     }
     if (cambio.opacidad != null) this.estiloSuelo.opacidad = cambio.opacidad / 255;
-    if (cambio.grosor != null) this.estiloMuro.grosor = cambio.grosor;
+    if (cambio.grosor != null) {
+      if (this.herramienta === "puertas") this.estiloPuerta.grosor = cambio.grosor;
+      else this.estiloMuro.grosor = cambio.grosor;
+    }
     if (cambio.radio != null) this.radioLuz = cambio.radio;
   }
 

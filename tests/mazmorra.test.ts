@@ -293,9 +293,9 @@ describe("puertas y lo descubierto", () => {
   it("los bordes de puerta seguidos en la misma línea y en el mismo estado son una sola puerta", () => {
     const muros = [pared(5, 0), pared(5, 2, false), pared(5, 3, false), pared(5, 4, true), pared(7, 3, false)];
     expect(tramosDePuertas(muros)).toEqual([
-      { vertical: true, linea: 5, desde: 2, hasta: 3, abierta: false, grosor: 4 },
-      { vertical: true, linea: 5, desde: 4, hasta: 4, abierta: true, grosor: 4 },
-      { vertical: true, linea: 7, desde: 3, hasta: 3, abierta: false, grosor: 4 }
+      { vertical: true, linea: 5, desde: 2, hasta: 3, abierta: false, grosor: 4, color: [0, 0, 0, 255] },
+      { vertical: true, linea: 5, desde: 4, hasta: 4, abierta: true, grosor: 4, color: [0, 0, 0, 255] },
+      { vertical: true, linea: 7, desde: 3, hasta: 3, abierta: false, grosor: 4, color: [0, 0, 0, 255] }
     ]);
   });
 

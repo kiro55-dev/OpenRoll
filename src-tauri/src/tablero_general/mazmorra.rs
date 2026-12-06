@@ -151,6 +151,9 @@ pub struct Muro {
     /// `Some(abierta)` si es una puerta.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub puerta: Option<bool>,
+    /// La puerta se puso sobre un muro que ya había: al quitarla (clic derecho con Puertas) vuelve a ser ese muro; si no, desaparece.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sobre_muro: bool,
 }
 
 /// Una fuente de luz en una casilla: ilumina las casillas oscuras a `radio` metros = casillas (si las ve).
@@ -553,7 +556,7 @@ fn resolver_suelo(r: Rejilla, m: &Mazmorra, casillas: &[Tramo], color: Option<[u
             let contorno = es_suelo(a) != es_suelo(z);
             match muros.get(&b) {
                 None if contorno => {
-                    muros_poner.insert(b, Muro { borde: b, color: opaco(muro.color), grosor: muro.grosor, automatico: true, puerta: None });
+                    muros_poner.insert(b, Muro { borde: b, color: opaco(muro.color), grosor: muro.grosor, automatico: true, puerta: None, sobre_muro: false });
                 }
                 Some(w) if !contorno && w.automatico => {
                     muros_quitar.insert(b);
@@ -598,7 +601,7 @@ pub fn resolver(mapa: &Mapa, edicion: &EdicionMazmorra) -> Result<CambiosMazmorr
                 match (estilo, muros.get(b)) {
                     (Some(e), hay) => {
                         validar_estilo_muro(e)?;
-                        let nuevo = Muro { borde: *b, color: opaco(e.color), grosor: e.grosor, automatico: false, puerta: None };
+                        let nuevo = Muro { borde: *b, color: opaco(e.color), grosor: e.grosor, automatico: false, puerta: None, sobre_muro: false };
                         if hay.is_none_or(|w| **w != nuevo) {
                             poner.insert(*b, nuevo);
                         }
@@ -616,16 +619,23 @@ pub fn resolver(mapa: &Mapa, edicion: &EdicionMazmorra) -> Result<CambiosMazmorr
             validar_bordes(r, bordes)?;
             validar_estilo_muro(estilo)?;
             let mut poner = BTreeMap::new();
+            let mut quitar = BTreeSet::new();
             for b in bordes {
                 let nuevo = match (muros.get(b), puerta) {
-                    (Some(w), true) if w.puerta.is_none() => Muro { automatico: false, puerta: Some(false), ..(*w).clone() },
-                    (None, true) => Muro { borde: *b, color: opaco(estilo.color), grosor: estilo.grosor, automatico: false, puerta: Some(false) },
-                    (Some(w), false) if w.puerta.is_some() => Muro { automatico: false, puerta: None, ..(*w).clone() },
+                    (Some(w), true) if w.puerta.is_none() => Muro { color: opaco(estilo.color), grosor: estilo.grosor, automatico: false, puerta: Some(false), sobre_muro: true, ..(*w).clone() },
+                    (None, true) => Muro { borde: *b, color: opaco(estilo.color), grosor: estilo.grosor, automatico: false, puerta: Some(false), sobre_muro: false },
+                    // Quitar la puerta: si estaba sobre un muro vuelve a ser ese muro; si se hizo directamente, desaparece
+                    (Some(w), false) if w.puerta.is_some() && w.sobre_muro => Muro { color: opaco(estilo.color), grosor: estilo.grosor, automatico: false, puerta: None, sobre_muro: false, ..(*w).clone() },
+                    (Some(w), false) if w.puerta.is_some() => {
+                        quitar.insert(*b);
+                        continue;
+                    }
                     _ => continue,
                 };
                 poner.insert(*b, nuevo);
             }
             c.muros_poner = poner.into_values().collect();
+            c.muros_quitar = quitar.into_iter().collect();
         }
         EdicionMazmorra::Oscuridad { casillas, oscuro } => {
             validar_casillas(r, casillas)?;
@@ -835,6 +845,33 @@ mod tests {
     }
 
     #[test]
+    fn la_puerta_toma_su_propio_color_y_al_quitarla_el_del_muro() {
+        let mut m = mapa();
+        let b = Borde { x: 3, y: 6, vertical: true };
+        let azul = EstiloMuro { color: [14, 165, 233, 255], grosor: 3 };
+        editar(&mut m, EdicionMazmorra::Muros { bordes: vec![b], estilo: Some(MURO) });
+        editar(&mut m, EdicionMazmorra::Puertas { bordes: vec![b], estilo: azul, puerta: true });
+        let w = muro_en(&m, b).unwrap();
+        assert_eq!((w.color, w.grosor, w.puerta), ([14, 165, 233, 255], 3, Some(false)));
+        editar(&mut m, EdicionMazmorra::Puertas { bordes: vec![b], estilo: MURO, puerta: false });
+        let w = muro_en(&m, b).unwrap();
+        assert_eq!((w.color, w.puerta), (opaco(MURO.color), None), "estaba sobre un muro: vuelve a serlo");
+    }
+
+    #[test]
+    fn quitar_una_puerta_la_deja_como_muro_solo_si_estaba_sobre_un_muro() {
+        let mut m = mapa();
+        let (sobre, directa) = (Borde { x: 3, y: 6, vertical: true }, Borde { x: 3, y: 7, vertical: true });
+        editar(&mut m, EdicionMazmorra::Muros { bordes: vec![sobre], estilo: Some(MURO) });
+        editar(&mut m, EdicionMazmorra::Puertas { bordes: vec![sobre, directa], estilo: MURO, puerta: true });
+        assert!(muro_en(&m, sobre).unwrap().sobre_muro && !muro_en(&m, directa).unwrap().sobre_muro);
+        editar(&mut m, EdicionMazmorra::Puertas { bordes: vec![sobre, directa], estilo: MURO, puerta: false });
+        assert_eq!(muro_en(&m, sobre).unwrap().puerta, None, "vuelve a ser un muro");
+        assert!(!muro_en(&m, sobre).unwrap().sobre_muro);
+        assert!(muro_en(&m, directa).is_none(), "la creada directamente desaparece");
+    }
+
+    #[test]
     fn las_puertas_seguidas_son_una_y_se_abren_juntas() {
         let mut m = mapa();
         let tres: Vec<Borde> = (2..5).map(|y| Borde { x: 3, y, vertical: true }).collect();
@@ -849,9 +886,9 @@ mod tests {
         let maz = m.mazmorra.as_ref().unwrap();
         assert!(tres.iter().all(|b| maz.muros.iter().any(|w| w.borde == *b && w.puerta == Some(true))));
         assert!(maz.muros.iter().any(|w| w.borde.y == 6 && w.puerta == Some(false)));
-        // Volver a muro
+        // Quitarla: se hizo directamente, así que el borde queda vacío
         editar(&mut m, EdicionMazmorra::Puertas { bordes: vec![tres[0]], estilo: MURO, puerta: false });
-        assert_eq!(muro_en(&m, tres[0]).unwrap().puerta, None);
+        assert!(muro_en(&m, tres[0]).is_none());
         assert!(resolver_puerta(&m, Borde { x: 0, y: 0, vertical: false }).is_err());
     }
 

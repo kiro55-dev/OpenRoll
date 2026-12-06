@@ -5,7 +5,6 @@
   import { partida, LIMITES_REJILLA } from "$lib/partida.svelte";
   import { ACCIONES, CAPAS_VISIBLES, HERRAMIENTAS, modoCreador } from "$lib/modoCreador.svelte";
   import { rejillaAdmiteMazmorra } from "$lib/mazmorra";
-  import { vistaJugador } from "$lib/vistaJugador.svelte";
   import IconoHerramienta from "./comunes/IconoHerramienta.svelte";
   import { rejillaDe } from "$lib/tablero";
 
@@ -89,7 +88,7 @@
     class:activo={modoCreador.activo}
     title={ayuda(modoCreador.activo ? "Volver al modo normal" : "Modo creador: dibujar una mazmorra sobre la rejilla (suelo, muros, puertas, oscuridad, luces)")}
     aria-pressed={modoCreador.activo}
-    disabled={!partida.mapaActual || vistaJugador.activa}
+    disabled={!partida.mapaActual}
     onclick={() => modoCreador.alternar()}
     ><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"
       ><path d="M4 20 L5 15 L16 4 L20 8 L9 19 Z" /><path d="M13.5 6.5 L17.5 10.5" /></svg

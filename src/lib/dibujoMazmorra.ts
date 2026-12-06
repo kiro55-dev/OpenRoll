@@ -83,9 +83,6 @@ const dentro = (r: RejillaTablero, b: Borde) => (b.vertical ? b.x <= r.columnas 
 /** Grosor en pantalla de un muro (su grosor es en px de la imagen del mapa). */
 const anchoDe = (grosor: number, cam: Camara) => Math.max(1.5, grosor * cam.zoom);
 
-/** La hoja de una puerta: azul, para que se distinga de un muro. */
-const COLOR_PUERTA = "rgb(14, 165, 233)";
-
 /**
  * Una puerta entera, como en un plano. Cerrada: la hoja ocupa el hueco del muro, más fina y DESPLAZADA de su línea (abajo o a la
  * derecha), así se ve que no es un muro más. Abierta: la línea del muro, discontinua.
@@ -102,7 +99,7 @@ function dibujarPuerta(ctx: CanvasRenderingContext2D, cam: Camara, r: RejillaTab
   const punto = (largo: number, perp: number): [number, number] => (t.vertical ? [perp, largo] : [largo, perp]);
   const [ini, fin] = [a(t.desde), a(hasta + 1)];
   ctx.lineCap = "butt";
-  ctx.strokeStyle = COLOR_PUERTA;
+  ctx.strokeStyle = cssMuro(t.color);
   ctx.lineWidth = hoja;
   ctx.beginPath();
   if (!t.abierta) {

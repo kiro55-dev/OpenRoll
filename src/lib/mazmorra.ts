@@ -25,6 +25,8 @@ export interface Muro {
   automatico?: boolean;
   /** `true`/`false` (abierta/cerrada) si es una puerta. */
   puerta?: boolean | null;
+  /** La puerta se puso sobre un muro: al quitarla con Puertas vuelve a ser ese muro (si no, desaparece). */
+  sobre_muro?: boolean;
 }
 
 export interface Luz {
@@ -325,6 +327,8 @@ export interface TramoPuerta {
   abierta: boolean;
   /** El mayor grosor de sus bordes. */
   grosor: number;
+  /** El color de la hoja (el de sus bordes: es propio de la puerta, no el del muro). */
+  color: Muro["color"];
 }
 
 export function tramosDePuertas(muros: readonly Muro[] | undefined): TramoPuerta[] {
@@ -335,17 +339,18 @@ export function tramosDePuertas(muros: readonly Muro[] | undefined): TramoPuerta
       linea: w.borde.vertical ? w.borde.x : w.borde.y,
       pos: w.borde.vertical ? w.borde.y : w.borde.x,
       abierta: w.puerta === true,
-      grosor: w.grosor
+      grosor: w.grosor,
+      color: w.color
     }))
     .sort((a, b) => Number(a.vertical) - Number(b.vertical) || a.linea - b.linea || a.pos - b.pos);
   const tramos: TramoPuerta[] = [];
   for (const p of puertas) {
     const t = tramos[tramos.length - 1];
-    if (t && t.vertical === p.vertical && t.linea === p.linea && t.hasta + 1 === p.pos && t.abierta === p.abierta) {
+    if (t && t.vertical === p.vertical && t.linea === p.linea && t.hasta + 1 === p.pos && t.abierta === p.abierta && t.color.join() === p.color.join()) {
       t.hasta = p.pos;
       t.grosor = Math.max(t.grosor, p.grosor);
     } else {
-      tramos.push({ vertical: p.vertical, linea: p.linea, desde: p.pos, hasta: p.pos, abierta: p.abierta, grosor: p.grosor });
+      tramos.push({ vertical: p.vertical, linea: p.linea, desde: p.pos, hasta: p.pos, abierta: p.abierta, grosor: p.grosor, color: p.color });
     }
   }
   return tramos;
