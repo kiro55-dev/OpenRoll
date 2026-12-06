@@ -48,4 +48,15 @@ Existen las llamadas variables, definible de manera muy rápida por el rollmaste
 
 Para que el jugador no dependa de que el host tenga el programa abierto para ver su ficha y hacer cambios, se pueden exportar e importar la ficha junto con sus respectivos valores de variables y parámetros visuales. El archivo es un .html que contiene todo lo necesario, se puede guardar sobre si mismo (la primera vez eliges ruta por seguridad de los navegadores), y después importarlo en el programa arrastrando de manera cómoda. 
 
-En una tercera etapa se pensarán cosas como "Dungeon creator", muros que tapen visibilidad, creación de mazmorras a partir de los cuadros, etc.
+MODO CREADOR
+En este modo, el host puede crear mazmorras. Se dispone de un selector de herramientas que permiten ediciones completamente personalizadas, y con la opción de transparencias puedes poner cualquier imagen de fondo a modo de textura.
+Herramientas:
+-Selección: seleccionas cualquier cosa que hayas creado y puedes configurarlo, moverlo o borrarlo.
+-Suelo: crea las áreas que pertenece a la mazmorra, las paredes exteriores de esta área se calculan automáticamente como muros.
+-Muro: sirve para crear muros extras dentro de la mazmorra, los muros tapan visibilidad.
+-Puertas: cuando están cerradas tapan visibilidad, cuando están abierta dejan pasar. Clic sobre una puerta ya creada le pone un candado.
+-Oscuridad: determina las áreas oscuras de la mazmorra, donde el usuario deberá tener luz propia o visión nocturna.
+-Luz: determina zonas de la mazmorra con una fuente de luz, solo aplica si esa zona es oscura, ya que si no lo es poner luz es como si no se hiciera nada.
+-Zona inicial: indica las zonas que los jugadores ven desde el principio.
+
+El host puede determinar si lo que hay fuera de la mazmorra es todo negro, es decir, que si lo único que importa del mapa actual es la dungeon, hace que el resto de jugadores solo se puedan mover por la dungeon. Los jugadores solo pueden moverse por las zonas ya descubiertas, las que no lo han sido ni si quiera lo ven representado los jugadores.
