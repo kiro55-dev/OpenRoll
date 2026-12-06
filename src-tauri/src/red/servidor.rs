@@ -1007,11 +1007,11 @@ mod tests {
             id, nombre: format!("F{id}"), tipo: TipoEntidad::Jugador,
             parametros: parametros_por_defecto().iter().map(|d| Parametro { id_definicion: d.id, valor: d.valor_por_defecto.clone(), publico: true }).collect(),
             variables: vec![], pasos_valor: vec![], cuerpo: Cuerpo::Pequenio, zona_id: 1, foto_url: None, miniatura_url: None, foto_encuadre: Default::default(),
-            archivos_adjuntos: vec![], es_unico: false, vision: 0, plantilla_id: None, actuales: vec![], propietarios,
+            archivos_adjuntos: vec![], es_unico: false, vision: 0, plantilla_id: None, actuales: vec![], luz: 0, propietarios,
         };
         let instancia = |id, base: Entidad| Instancia {
             id_instancia: id, id_mapa: Some(1), valores_actuales: vec![], base,
-            coordenadas: Coordenada::Casilla(Casilla { x: 1, y: 1 }), activo: true, rotacion: 0, espejo: false, orden: id, capa: 0, oculto: false, atenuada: false,
+            coordenadas: Coordenada::Casilla(Casilla { x: 1, y: 1 }), activo: true, rotacion: 0, espejo: false, orden: id, capa: 0, oculto: false, atenuada: false, luz: 0,
         };
         for (id, p) in [(10, vec![j]), (11, vec![])] {
             procesar_delta(e, DeltaPartida::EntidadCreada(ficha(id, p.clone())));

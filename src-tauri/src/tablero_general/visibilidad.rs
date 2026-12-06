@@ -46,6 +46,8 @@ pub fn vista_jugador(inst: &Instancia, definiciones: &[DefinicionParametro]) -> 
     vista.base.pasos_valor.clear(); // preferencia de quien controla la ficha
     vista.base.plantilla_id = None; // es de quien rellena la ficha, no de quien la ve
     vista.base.actuales.clear(); // el valor actual de una única que llega es el de su instancia (solo de los parámetros públicos)
+    vista.base.luz = 0;
+    vista.luz = 0; // su efecto se ve en el tablero (ilumina); el número solo lo ven el host y los dueños
     vista
 }
 
@@ -222,7 +224,7 @@ pub fn cambios_para(
     let visibles: Vec<CambioEntidad> = cambios
         .iter()
         .filter(|c| match c {
-            CambioEntidad::Adjuntos(_) | CambioEntidad::Variable(_) | CambioEntidad::PasoValor(_) | CambioEntidad::PlantillaId(_) | CambioEntidad::Actuales(_) => false,
+            CambioEntidad::Adjuntos(_) | CambioEntidad::Variable(_) | CambioEntidad::PasoValor(_) | CambioEntidad::PlantillaId(_) | CambioEntidad::Actuales(_) | CambioEntidad::Luz(_) => false,
             CambioEntidad::Parametro(p) => p.publico,
             _ => true,
         })
@@ -255,7 +257,7 @@ mod tests {
                 miniatura_url: None,
                 foto_encuadre: Default::default(),
                 archivos_adjuntos: vec![Some("archivos/entidad_1/notas.txt".into())],
-                es_unico: false, vision: 0, plantilla_id: None, actuales: vec![],
+                es_unico: false, vision: 0, plantilla_id: None, actuales: vec![], luz: 0,
                 propietarios: vec![3],
             },
             valores_actuales: vec![ValorActual { id_definicion: ID_VIDA, valor: 7 }],
@@ -266,7 +268,7 @@ mod tests {
             orden: 5,
             capa: 0,
             oculto: false,
-            atenuada: false,
+            atenuada: false, luz: 0,
         }
     }
 
@@ -283,6 +285,17 @@ mod tests {
         assert_eq!((v.id_instancia, v.id_mapa, v.rotacion, v.orden), (1, Some(2), 1, 5));
         assert!(v.espejo, "el aspecto no es privado");
         assert_eq!(v.coordenadas, Coordenada::Casilla(Casilla { x: 3, y: 4 }));
+    }
+
+    #[test]
+    fn la_luz_de_una_ficha_solo_la_ven_el_host_y_los_duenos() {
+        let mut i = instancia();
+        i.luz = 6;
+        i.base.propietarios = vec![1];
+        let defs = parametros_por_defecto();
+        assert_eq!(vista_jugador(&i, &defs).luz, 0, "a los demás no les llega el número");
+        let para = |j| instancias_para(j, std::slice::from_ref(&i), &[2], &defs)[0].luz;
+        assert_eq!((para(1), para(2), para(ID_HOST)), (6, 0, 6));
     }
 
     #[test]

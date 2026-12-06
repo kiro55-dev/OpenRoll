@@ -282,6 +282,9 @@ su pantalla relee. Las peticiones de un jugador se ejecutan **en orden**, una a 
   chat con el nombre de quien tira (`Tiradas.autor`, vacío si es el host). El chat entero va en la vista de cada
   jugador (`historial_tiradas`) y en los `Cambios`: todos ven las tiradas de todos, como «Ana: 1d20 (7) = 7».
   `clean`/`c` solo lo puede usar el host, y solo el host puede tirar en privado (casilla «Pública» de la barra de dados: desmarcada, la tirada no llega a los jugadores). El historial personal (↑ ↓) de cada jugador se guarda en el disco del host (`historial_jugador_<id>.txt`, máx. 100) y lo recupera al reconectar (`obtener_historial_personal`); se borra al quitarlo de la partida.
+- **Luz de las fichas (protocolo 21).** `Instancia.luz` (metros, solo la ven el host y los dueños; a los demás les llega 0) y la acción de
+  jugador `poner_luz { id_instancia, luz }` (solo sus instancias no ocultas; Rust acota a 0..=10 000) y `poner_luz_ficha { id_entidad, luz }` (la luz actual que recuerda una ficha única, `Entidad.luz`; solo sus fichas). La luz de una ficha colocada y no oculta
+  ilumina la mazmorra para todos como una luz que se mueve con ella (la frena la línea de visión), y lo que ella ve es el mayor de su visión y su luz.
 - **Mazmorras: niebla y puertas (protocolo 20).** Un mapa con mazmorra le llega al jugador con la mazmorra FILTRADA
   (`vision::vista_mazmorra`, igual para todos los jugadores): solo el suelo descubierto (explorado, zona inicial o visible
   ahora), los muros y puertas que tocan una casilla vista (explorada, zona inicial o visible ahora; de una sala sin ver no sale ni el borde), la oscuridad de eso, `visible` (lo que

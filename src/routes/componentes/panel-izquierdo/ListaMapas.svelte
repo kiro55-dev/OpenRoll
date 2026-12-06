@@ -71,10 +71,16 @@
     if (typeof ruta === "string") await asignarImagen(mapa, ruta);
   }
 
-  // Soltar una imagen del sistema: sobre una tarjeta la asigna a ese mapa, sobre la lista crea uno nuevo
+  // Soltar una imagen del sistema: sobre una tarjeta la asigna a ese mapa, sobre la lista crea uno nuevo y sobre el tablero la pone
+  // de fondo del mapa abierto (con la misma confirmación si ya tenía una; en «Vista jugador» no, que es solo para mirar)
   onMount(() =>
     alSoltarArchivos(async ([ruta], el) => {
       if (!esImagen(ruta, "mapa")) return;
+      if (el?.closest('[data-destino="tablero"]')) {
+        const abierto = partida.mapaActual;
+        if (abierto && !vistaJugador.activa) await asignarImagen(abierto, ruta);
+        return;
+      }
       const tarjeta = el?.closest<HTMLElement>(".tarjeta-mapa");
       if (tarjeta?.dataset.mapaId) {
         const mapa = partida.mapas.find((m) => m.id === Number(tarjeta.dataset.mapaId));
@@ -139,7 +145,7 @@
               <img src={miniaturas.de(m.url_imagen_fondo)} alt="" class="img-low" draggable="false" />
             </div>
           {:else}
-            <span class="previa-mapa">🗺️</span>
+            <span class="previa-mapa">Arrastre una imagen</span>
           {/if}
 
           {#if editandoId === m.id}
@@ -199,7 +205,7 @@
           <img src={miniaturas.de(lista.item.url_imagen_fondo)} alt="" class="img-low" />
         </div>
       {:else}
-        <span class="previa-mapa">🗺️</span>
+        <span class="previa-mapa">Arrastre una imagen</span>
       {/if}
       <span class="nombre-mapa texto-recortado">{lista.item.nombre}</span>
     </div>
@@ -240,7 +246,7 @@
   .tarjeta-mapa.nueva { border-style: dashed; font-size: 14px; padding: 6px; cursor: pointer; }
   .tarjeta-mapa.nueva:disabled { opacity: 0.4; cursor: not-allowed; }
   .convirtiendo { font-size: 9px; color: #a1a1aa; padding: 0 2px; }
-  .previa-mapa { font-size: 16px; display: block; pointer-events: none; }
+  .previa-mapa { font-size: 12px; display: block; pointer-events: none; color:#d4d4d8}
   .item-mapa { position: relative; }
   .compartir { position: absolute; top: 4px; right: 4px; margin: 0; width: 13px; height: 13px; cursor: pointer; accent-color: #22c55e; }
   .nombre-mapa { font-size: 9px; color: #d4d4d8; display: block; margin-top: 2px; pointer-events: none; }

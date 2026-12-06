@@ -80,6 +80,8 @@ pub fn instanciar(est: &EstadoPartida, id_entidad: u16, destino: Option<Destino>
         capa: if Destino::con_casilla(destino) { capa_superior(est) } else { 0 },
         oculto,
         atenuada: false,
+        // Una ficha única nace con la luz que tenía
+        luz: if entidad.es_unico { entidad.luz } else { 0 },
     }))
 }
 
@@ -130,7 +132,7 @@ pub fn mover_grupo(est: &EstadoPartida, ids: &[u16], id_mapa: u16, dx: i32, dy: 
             DeltaPartida::InstanciaModificada(Instancia {
                 coordenadas: Coordenada::Casilla(casilla),
                 capa: base.saturating_add(k as u32),
-                atenuada: false,
+                atenuada: false, luz: 0,
                 ..inst.clone()
             })
         })
@@ -162,7 +164,7 @@ pub fn asignar_a_mapa(est: &EstadoPartida, ids: &[u16], id_mapa: u16) -> Result<
         deltas.push(DeltaPartida::InstanciaModificada(Instancia {
             id_mapa: Some(id_mapa),
             coordenadas: Coordenada::NoPuesto,
-            atenuada: false,
+            atenuada: false, luz: 0,
             ..inst.clone()
         }));
     }
@@ -188,6 +190,23 @@ pub fn rotar(est: &EstadoPartida, id_instancia: u16) -> Result<DeltaPartida, Str
 pub fn espejar(est: &EstadoPartida, id_instancia: u16) -> Result<DeltaPartida, String> {
     let inst = buscar(est, id_instancia)?;
     Ok(DeltaPartida::InstanciaModificada(Instancia { espejo: !inst.espejo, ..inst.clone() }))
+}
+
+/// Pone la luz que emite la instancia (en metros, 0 = ninguna), acotada a `MAX_VISION`. `None`: ya estaba así (no hay nada que registrar).
+/// La luz actual de una ficha ÚNICA, escrita en la ficha (la ventana de la ficha): llega a su instancia al aplicar el delta.
+pub fn poner_luz_ficha(est: &EstadoPartida, id_entidad: u16, luz: u16) -> Result<Option<DeltaPartida>, String> {
+    let ficha = est.banco_entidades.iter().find(|e| e.id == id_entidad).ok_or("La ficha ya no existe")?;
+    if !ficha.es_unico {
+        return Err("Solo una ficha única recuerda su luz actual".into());
+    }
+    let luz = luz.min(crate::tablero_general::partida::MAX_VISION);
+    Ok((luz != ficha.luz).then(|| DeltaPartida::EntidadCambiada { id: id_entidad, cambios: vec![crate::tablero_general::cambios_entidad::CambioEntidad::Luz(luz)] }))
+}
+
+pub fn poner_luz(est: &EstadoPartida, id_instancia: u16, luz: u16) -> Result<Option<DeltaPartida>, String> {
+    let inst = buscar(est, id_instancia)?;
+    let luz = luz.min(crate::tablero_general::partida::MAX_VISION);
+    Ok((luz != inst.luz).then(|| DeltaPartida::InstanciaModificada(Instancia { luz, ..inst.clone() })))
 }
 
 /// Nuevo orden de «Fichas activas». Deben venir todas las instancias, cada una una vez.
@@ -319,7 +338,7 @@ mod tests {
             miniatura_url: None,
             foto_encuadre: Default::default(),
             archivos_adjuntos: vec![],
-            es_unico, vision: 0, plantilla_id: None, actuales: vec![],
+            es_unico, vision: 0, plantilla_id: None, actuales: vec![], luz: 0,
             propietarios: vec![],
         }
     }
@@ -546,6 +565,44 @@ mod tests {
         hacer(&mut e, |e| mover(e, 1, None));
         hacer(&mut e, |e| rotar(e, 1));
         assert_eq!(e.instancias_activas[0].coordenadas, Coordenada::NoPuesto);
+    }
+
+    #[test]
+    fn poner_luz_acota_y_solo_cambia_la_luz() {
+        let mut e = estado();
+        hacer(&mut e, |e| instanciar(e, 1, en(1, 4, 5), false));
+        let delta = poner_luz(&e, 1, 6).unwrap().expect("cambia");
+        let DeltaPartida::InstanciaModificada(i) = &delta else { panic!("{delta:?}") };
+        assert_eq!(i.luz, 6);
+        assert_eq!(Instancia { luz: 0, ..i.clone() }, e.instancias_activas[0], "lo demás igual");
+        e.aplicar_delta(&delta);
+        assert!(poner_luz(&e, 1, 6).unwrap().is_none(), "sin cambio no hay delta");
+        let DeltaPartida::InstanciaModificada(i) = poner_luz(&e, 1, u16::MAX).unwrap().unwrap() else { panic!() };
+        assert_eq!(i.luz, crate::tablero_general::partida::MAX_VISION);
+        assert!(poner_luz(&e, 99, 1).is_err());
+    }
+
+    #[test]
+    fn la_luz_de_una_ficha_unica_se_recuerda_en_la_ficha_y_va_y_viene_con_su_instancia() {
+        let mut e = estado();
+        e.banco_entidades.iter_mut().find(|f| f.id == 1).unwrap().es_unico = true;
+        hacer(&mut e, |e| instanciar(e, 1, en(1, 4, 5), false));
+        // Lo que se pone en la instancia llega a la ficha (y a las copias)
+        let d = poner_luz(&e, 1, 6).unwrap().unwrap();
+        e.aplicar_delta(&d);
+        assert_eq!(e.banco_entidades.iter().find(|f| f.id == 1).unwrap().luz, 6);
+        assert_eq!(e.instancias_activas[0].base.luz, 6);
+        // Lo que se pone en la ficha llega a la instancia
+        let d = poner_luz_ficha(&e, 1, 9).unwrap().expect("cambia");
+        e.aplicar_delta(&d);
+        assert_eq!(e.instancias_activas[0].luz, 9);
+        assert!(poner_luz_ficha(&e, 1, 9).unwrap().is_none());
+        // Si se borra la instancia la ficha la recuerda y la siguiente nace con ella
+        e.instancias_activas.clear();
+        hacer(&mut e, |e| instanciar(e, 1, en(1, 2, 2), false));
+        assert_eq!(e.instancias_activas[0].luz, 9);
+        // Una ficha que no es única no la guarda
+        assert!(poner_luz_ficha(&e, 3, 3).is_err());
     }
 
     #[test]

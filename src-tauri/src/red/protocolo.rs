@@ -43,7 +43,8 @@ use crate::tablero_general::tablero::AvisoTablero;
 /// 19: imágenes adjuntas a una ficha (la acción `adjuntar_imagen`; el jugador pide por la conexión las de `archivos/entidad_<id>/`).
 /// 20: mazmorras (fase 2): el mapa trae la mazmorra como la ven los jugadores (niebla, explorado, `visible`, `niebla`), las instancias
 ///     ajenas que no tienen a la vista no llegan, y la acción `alternar_puerta`.
-pub const VERSION_PROTOCOLO: u32 = 20;
+/// 21: la luz que emite una ficha (`Instancia.luz`, solo la ven el host y los dueños) y la acción `poner_luz`.
+pub const VERSION_PROTOCOLO: u32 = 21;
 
 /// Primer byte de un trozo binario: de una imagen que baja (host → jugador) o que sube (jugador → host).
 pub const TROZO_BAJADA: u8 = 1;

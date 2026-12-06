@@ -323,6 +323,8 @@ export interface Entidad {
   cuerpo: Cuerpo;
   /** Visión nocturna: cuánto ve la ficha en la oscuridad, en metros = casillas (dato de serie de la ficha, como el cuerpo; 0 = sin definir). La usa la visión de las mazmorras. */
   vision: number;
+  /** La luz actual (m) de una ficha ÚNICA, como su vida actual: la recuerda aunque se quite su instancia. Es de Rust y solo la ven el host y los dueños. */
+  luz?: number;
   zona_id: number;
   foto_url: string | null;
   /** Miniatura propia de la ficha (la que encuadró el usuario); la pone Rust, nunca el front. Sin ella se usa la automática de la foto. */
@@ -380,6 +382,9 @@ export interface Instancia {
   capa?: number;
   /** Rust la marca cuando está gris pero su parámetro no es público (no llega su valor, solo esta señal) */
   atenuada?: boolean;
+  /** La luz que emite esta ficha ahora, en metros (una antorcha; 0 = ninguna). Ilumina para todos y, con su visión (`Entidad.vision`), lo
+   *  que ve ella es el mayor de los dos. Solo la ven el host y los dueños. */
+  luz?: number;
 }
 
 /** Una macro (`Macro` en modelos.rs). `al_pulsar` = ONCLICK, `en_turno` = ONTURN: los decide Rust al guardarla. A un jugador le
@@ -1430,6 +1435,18 @@ class Partida {
    * (el host, o un jugador de una ficha suya). Se ve al momento y se sigue viendo hasta que Rust lo confirme y se relea
    * (`pasosEnVuelo`), aunque en medio llegue una lectura vieja. Devuelve el que queda.
    */
+  /** La luz actual de una ficha única, escrita en la ficha (Rust la lleva también a su instancia). */
+  async ponerLuzFicha(idEntidad: number, luz: number) {
+    if (!Number.isFinite(luz)) return;
+    const valida = Math.min(10000, Math.max(0, Math.round(luz)));
+    try {
+      await invoke("poner_luz_ficha", { idEntidad, luz: valida });
+    } catch (err) {
+      console.error("poner_luz_ficha:", err);
+    }
+    await this.recargarEntidades().catch(() => {});
+  }
+
   async ponerPaso(idEntidad: number, idDefinicion: number, paso: number): Promise<number> {
     const n = Math.trunc(Number(paso));
     if (!Number.isFinite(n) || n < 1) return 1;
@@ -1451,6 +1468,17 @@ class Partida {
       }
     }
     return valido;
+  }
+
+  /** Pone la luz que emite la instancia (m; Rust la acota a 0..=10000). La cambia quien controla la ficha. */
+  async ponerLuz(idInstancia: number, luz: number) {
+    const inst = this.instancias.find((i) => i.id_instancia === idInstancia);
+    if (!inst || !this.controla(inst) || !Number.isFinite(luz)) return;
+    const nueva = Math.min(10000, Math.max(0, Math.round(luz)));
+    if (nueva === (inst.luz ?? 0)) return;
+    // Se ve al momento; Rust lo confirma al releer
+    this.instancias = this.instancias.map((i) => (i.id_instancia === idInstancia ? { ...i, luz: nueva } : i));
+    await this.#cambiarInstancias("poner_luz", { idInstancia, luz: nueva });
   }
 
   /** Oculta o muestra una instancia (solo el host): oculta, a los jugadores no les llega nada de ella. */

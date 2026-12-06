@@ -340,7 +340,7 @@ mod tests {
         Entidad {
             id, nombre: format!("F{id}"), tipo: TipoEntidad::Enemigo, parametros: vec![], variables: vec![], pasos_valor: vec![], cuerpo: Cuerpo::Pequenio,
             zona_id: zona, foto_url: None, miniatura_url: None, foto_encuadre: Default::default(),
-            archivos_adjuntos: vec![], es_unico: unica, vision: 0, plantilla_id: None, actuales: vec![], propietarios: vec![],
+            archivos_adjuntos: vec![], es_unico: unica, vision: 0, plantilla_id: None, actuales: vec![], luz: 0, propietarios: vec![],
         }
     }
     fn instancia(id: u16, base: &Entidad, mapa: Option<u16>) -> Instancia {
@@ -356,7 +356,7 @@ mod tests {
             orden: id,
             capa: 0,
             oculto: false,
-            atenuada: false,
+            atenuada: false, luz: 0,
         }
     }
 

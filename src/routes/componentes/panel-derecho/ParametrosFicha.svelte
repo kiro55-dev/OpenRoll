@@ -145,10 +145,31 @@
         <span class="label">Cuerpo</span>
         <span class="valor">{textoCuerpo(ficha.base.cuerpo)}</span>
       </div>
-      <div class="param">
-        <span class="label">Visión nocturna</span>
-        <span class="valor">{ficha.base.vision ? `${ficha.base.vision} m` : "—"}</span>
-      </div>
+      <!-- Visión: delante la nocturna (fija, de la ficha) y detrás la luz que emite ahora esta instancia (una antorcha; ilumina para todos).
+           En el tablero se aplica el mayor de los dos. La luz solo la ven y la cambian el host y los dueños -->
+      {#if partida.controla(ficha)}
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div class="param ancho" role="group">
+          <span class="label" title={ayuda("Visión: nocturna / luz actual, en metros. La nocturna es lo que ve a oscuras; la luz es la que emite ahora (una antorcha) e ilumina para todos. Se aplica la mayor de las dos")}>Visión</span>
+          <div
+            class="control"
+            title={ayuda("Rueda (con el ratón sobre el número o los botones) o − / + para cambiar la luz")}
+            onwheel={(e) => {
+              e.preventDefault();
+              void partida.ponerLuz(ficha.id_instancia, (ficha.luz ?? 0) + (e.deltaY < 0 ? 1 : -1));
+            }}
+          >
+            <button type="button" aria-label="Restar 1 a la luz" onclick={() => void partida.ponerLuz(ficha.id_instancia, (ficha.luz ?? 0) - 1)}>−1</button>
+            <span class="valor">{ficha.base.vision} / {ficha.luz ?? 0}</span>
+            <button type="button" aria-label="Sumar 1 a la luz" onclick={() => void partida.ponerLuz(ficha.id_instancia, (ficha.luz ?? 0) + 1)}>+1</button>
+          </div>
+        </div>
+      {:else}
+        <div class="param">
+          <span class="label" title={ayuda("Hasta dónde ve a oscuras, en metros")}>Visión</span>
+          <span class="valor">{ficha.base.vision || "—"}</span>
+        </div>
+      {/if}
     </div>
     {#if asociadas.length || partida.controla(ficha)}
       <div class="macros">

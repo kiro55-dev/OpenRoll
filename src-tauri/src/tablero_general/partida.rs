@@ -894,6 +894,36 @@ pub fn espejar_instancia_en(id_instancia: u16, state: &AppState) -> Result<(), S
     Ok(())
 }
 
+/// Pone la luz que emite la instancia (metros, 0 = ninguna; una antorcha). Ilumina para todos y es parte de la vista de la ficha (ver
+/// `vision`). Quien controla la ficha: el host o su dueño (`permitida`). Sin cambio no hay delta.
+#[tauri::command]
+pub fn poner_luz(id_instancia: u16, luz: u16, state: State<'_, AppState>) -> Result<(), String> {
+    poner_luz_en(id_instancia, luz, &state)
+}
+
+/// Lo que hace `poner_luz`, con el estado ya en la mano (así también lo ejecuta el host a petición de un jugador).
+pub fn poner_luz_en(id_instancia: u16, luz: u16, state: &AppState) -> Result<(), String> {
+    let mut est = state.lock();
+    if let Some(delta) = instancias::poner_luz(&est, id_instancia, luz)? {
+        registrar(&mut est, &state.almacen, delta);
+    }
+    Ok(())
+}
+
+/// La luz actual de una ficha única, escrita en la ficha (host y dueño). Sin cambio no hay delta.
+#[tauri::command]
+pub fn poner_luz_ficha(id_entidad: u16, luz: u16, state: State<'_, AppState>) -> Result<(), String> {
+    poner_luz_ficha_en(id_entidad, luz, &state)
+}
+
+pub fn poner_luz_ficha_en(id_entidad: u16, luz: u16, state: &AppState) -> Result<(), String> {
+    let mut est = state.lock();
+    if let Some(delta) = instancias::poner_luz_ficha(&est, id_entidad, luz)? {
+        registrar(&mut est, &state.almacen, delta);
+    }
+    Ok(())
+}
+
 /// Cuánto suman o restan los botones − / + del valor `id_definicion` de la ficha `id_entidad` (de 1 a `PASO_VALOR_MAX`; 1 =
 /// el de serie). Es de la ENTIDAD: lo comparten todas sus instancias y se conserva aunque se quiten. Lo cambia quien controla
 /// la ficha (el host o su dueño: `permitida`); un delta `EntidadCambiada { PasoValor }`, sin cambio no hay delta.
@@ -1471,7 +1501,7 @@ pub fn iniciar_borrador_entidad_en(zona_id: u16, foto_url: Option<String>, state
         miniatura_url: None,
         foto_encuadre: Default::default(),
         archivos_adjuntos: adjuntos,
-        es_unico: false, vision: 0, plantilla_id: None, actuales: vec![],
+        es_unico: false, vision: 0, plantilla_id: None, actuales: vec![], luz: 0,
         propietarios: vec![],
     };
     // Los parámetros calculados nacen ya con el valor que dan las variables de por defecto
@@ -1612,6 +1642,7 @@ pub fn crear_entidad_en(mut entidad: Entidad, state: &AppState) -> Result<Entida
     normalizar_variables(&est.definiciones_variables, &mut entidad.variables);
     variables::recalcular_parametros(&est.definiciones_parametros, &est.definiciones_variables, &mut entidad);
     entidad.pasos_valor.clear(); // solo los cambia `poner_paso_valor`
+    entidad.luz = 0; // solo la cambian `poner_luz` y `poner_luz_ficha`
     instancias::normalizar_actuales(&est.definiciones_parametros, &mut entidad, &[]);
     validar_entidad(&est, &state.almacen.dir(), &entidad)?;
     entidad.miniatura_url = None; // solo la pone `guardar_miniatura_ficha`
@@ -1658,6 +1689,8 @@ pub fn modificar_entidad_en(mut entidad: Entidad, state: &AppState) -> Result<()
     normalizar_parametros(&est.definiciones_parametros, &mut entidad.parametros);
     normalizar_variables(&est.definiciones_variables, &mut entidad.variables);
     variables::recalcular_parametros(&est.definiciones_parametros, &est.definiciones_variables, &mut entidad);
+    // La luz actual es de Rust: se conserva la guardada (y una ficha que no es única no la tiene)
+    entidad.luz = if entidad.es_unico { est.banco_entidades.iter().find(|e| e.id == entidad.id).map_or(0, |e| e.luz) } else { 0 };
     // Los pasos de − / + son de Rust (los cambia `poner_paso_valor`): se conservan los guardados
     entidad.pasos_valor = est.banco_entidades.iter().find(|e| e.id == entidad.id).map(|e| e.pasos_valor.clone()).unwrap_or_default();
     // Una ficha única: los valores actuales que NO manda el front se conservan como están ahora: los de su instancia, si la tiene, o los
@@ -1941,7 +1974,7 @@ mod tests {
             miniatura_url: None,
             foto_encuadre: Default::default(),
             archivos_adjuntos: vec![],
-            es_unico: false, vision: 0, plantilla_id: None, actuales: vec![],
+            es_unico: false, vision: 0, plantilla_id: None, actuales: vec![], luz: 0,
             propietarios,
         }
     }
@@ -2091,7 +2124,7 @@ mod tests_partidas {
             id, nombre: format!("F{id}"), tipo: TipoEntidad::Enemigo,
             parametros: parametros_por_defecto().iter().map(|d| Parametro { id_definicion: d.id, valor: d.valor_por_defecto.clone(), publico: true }).collect(),
             variables: vec![], pasos_valor: vec![], cuerpo: Cuerpo::Pequenio, zona_id: 1, foto_url: None, miniatura_url: None,
-            foto_encuadre: Default::default(), archivos_adjuntos: vec![], es_unico: false, vision: 0, plantilla_id: None, actuales: vec![], propietarios: vec![],
+            foto_encuadre: Default::default(), archivos_adjuntos: vec![], es_unico: false, vision: 0, plantilla_id: None, actuales: vec![], luz: 0, propietarios: vec![],
         };
         e.aplicar_delta(&DeltaPartida::EntidadCreada(ficha(1)));
         e.aplicar_delta(&DeltaPartida::EntidadCreada(ficha(2)));

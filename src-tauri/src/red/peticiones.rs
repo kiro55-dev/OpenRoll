@@ -106,11 +106,14 @@ pub enum Peticion {
     /// Pasa el turno de un grupo de la batalla de un mapa: solo quien controla la ficha que lo tiene.
     PasarTurno { id_mapa: u16, id_grupo: u16 },
     EspejarInstancia { id_instancia: u16 },
+    /// La luz que emite una ficha suya (metros; la acota Rust a `MAX_VISION`). No es una acción visual: es un valor de la ficha.
+    PonerLuz { id_instancia: u16, luz: u16 },
     /// Abre o cierra una puerta de una mazmorra: solo una que vea directamente con sus fichas.
     AlternarPuerta { id_mapa: u16, borde: crate::tablero_general::mazmorra::Borde },
     BorrarInstancia { id_instancia: u16 },
     ModificarValorActual { id_instancia: u16, id_definicion: u16, delta: i16 },
     /// Cuánto suman o restan sus botones − / + (solo de una ficha suya).
+    PonerLuzFicha { id_entidad: u16, luz: u16 },
     PonerPasoValor { id_entidad: u16, id_definicion: u16, paso: u16 },
     InstanciarEntidad { id_entidad: u16, destino: Option<Destino> },
     InstanciarEntidades { ids: Vec<u16>, destino: Option<Destino> },
@@ -394,8 +397,9 @@ pub fn permitida_con(est: &EstadoPartida, jugador: IdJugador, p: &Peticion, subi
         Peticion::RotarInstancia { id_instancia }
         | Peticion::EspejarInstancia { id_instancia }
         | Peticion::BorrarInstancia { id_instancia }
+        | Peticion::PonerLuz { id_instancia, .. }
         | Peticion::ModificarValorActual { id_instancia, .. } => instancia_suya(est, jugador, *id_instancia),
-        Peticion::PonerPasoValor { id_entidad, .. } => ficha_suya(est, jugador, *id_entidad),
+        Peticion::PonerPasoValor { id_entidad, .. } | Peticion::PonerLuzFicha { id_entidad, .. } => ficha_suya(est, jugador, *id_entidad),
         Peticion::InstanciarEntidad { id_entidad, destino } => {
             ficha_suya(est, jugador, *id_entidad)?;
             destino_ok(est, destino)?;
@@ -629,12 +633,14 @@ pub fn ejecutar_en(state: &AppState, red: &Red, jugador: IdJugador, p: Peticion)
         Peticion::RotarInstancia { id_instancia } => json(partida::rotar_instancia_en(id_instancia, state)?),
         Peticion::PasarTurno { id_mapa, id_grupo } => json(crate::tablero_general::batalla::pasar_turno_en(state, jugador, id_mapa, id_grupo)?),
         Peticion::EspejarInstancia { id_instancia } => json(partida::espejar_instancia_en(id_instancia, state)?),
+        Peticion::PonerLuz { id_instancia, luz } => json(partida::poner_luz_en(id_instancia, luz, state)?),
         // El mapa que devuelve lleva la mazmorra entera: al jugador no se le contesta con él (le llega filtrado con sus cambios)
         Peticion::AlternarPuerta { id_mapa, borde } => json(partida::alternar_puerta_en(id_mapa, borde, state).map(|_| ())?),
         Peticion::BorrarInstancia { id_instancia } => json(partida::borrar_instancia_en(id_instancia, state)?),
         Peticion::ModificarValorActual { id_instancia, id_definicion, delta } => {
             json(partida::modificar_valor_actual_en(id_instancia, id_definicion, delta, state)?)
         }
+        Peticion::PonerLuzFicha { id_entidad, luz } => json(partida::poner_luz_ficha_en(id_entidad, luz, state)?),
         Peticion::PonerPasoValor { id_entidad, id_definicion, paso } => {
             json(partida::poner_paso_valor_en(id_entidad, id_definicion, paso, state)?)
         }
@@ -757,7 +763,7 @@ mod tests {
             miniatura_url: None,
             foto_encuadre: Default::default(),
             archivos_adjuntos: vec![Some(format!("archivos/entidad_{id}/notas.txt"))],
-            es_unico: false, vision: 0, plantilla_id: None, actuales: vec![],
+            es_unico: false, vision: 0, plantilla_id: None, actuales: vec![], luz: 0,
             propietarios,
         }
     }
@@ -807,7 +813,7 @@ mod tests {
         Instancia {
             id_instancia: id, id_mapa: Some(id_mapa), base, valores_actuales: vec![],
             coordenadas: Coordenada::Casilla(Casilla { x: 1, y: 1 }),
-            activo: true, rotacion: 0, espejo: false, orden: id, capa: 0, oculto: false, atenuada: false,
+            activo: true, rotacion: 0, espejo: false, orden: id, capa: 0, oculto: false, atenuada: false, luz: 0,
         }
     }
 
@@ -897,6 +903,19 @@ mod tests {
         assert!(ok(&e, 1, json!({ "cmd": "mover_instancias", "ids": [1], "idMapa": 1, "dx": 2, "dy": 0 })).is_ok());
         assert!(ok(&e, 1, json!({ "cmd": "mover_instancias", "ids": [1, 2], "idMapa": 1, "dx": 2, "dy": 0 })).is_err());
         assert!(ok(&e, 1, json!({ "cmd": "mover_instancias", "ids": [1], "idMapa": 2, "dx": 2, "dy": 0 })).is_err());
+    }
+
+    #[test]
+    fn un_jugador_pone_la_luz_de_sus_instancias_y_no_la_de_otras() {
+        let e = estado(); // jugador 1: instancia 1; 2 y 3 no son suyas
+        assert!(ok(&e, 1, json!({ "cmd": "poner_luz", "idInstancia": 1, "luz": 6 })).is_ok());
+        for ajena in [2, 3] {
+            assert!(ok(&e, 1, json!({ "cmd": "poner_luz", "idInstancia": ajena, "luz": 6 })).is_err(), "{ajena}");
+        }
+        assert!(ok(&e, ID_HOST, json!({ "cmd": "poner_luz", "idInstancia": 2, "luz": 3 })).is_ok(), "el host, cualquiera");
+        // Un número negativo o que no cabe en u16 ni se decodifica
+        assert!(decodificar(json!({ "cmd": "poner_luz", "idInstancia": 1, "luz": -1 })).is_err());
+        assert!(decodificar(json!({ "cmd": "poner_luz", "idInstancia": 1, "luz": 70000 })).is_err());
     }
 
     #[test]

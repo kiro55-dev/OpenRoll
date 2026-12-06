@@ -229,14 +229,28 @@
 
       <span class="et">Cuerpo</span>
       <div class="celda ancha">
-        <CampoNumero bind:value={editor.cuerpoX} min={1} max={255} ancho={36} titulo="Ancho en casillas (clic en el campo y rueda del ratón para ajustar)" />
+        <CampoNumero bind:value={editor.cuerpoX} min={1} max={255} ancho={36} titulo="Ancho del cuerpo" />
         <span class="separador-x">×</span>
-        <CampoNumero bind:value={editor.cuerpoY} min={1} max={255} ancho={36} sufijo="casillas" titulo="Alto en casillas (clic en el campo y rueda del ratón para ajustar)" />
+        <CampoNumero bind:value={editor.cuerpoY} min={1} max={255} ancho={36} sufijo="casillas" titulo="Alto del cuerpo" />
       </div>
 
-      <span class="et">Visión nocturna</span>
+      <span class="et">Visión</span>
       <div class="celda ancha">
-        <CampoNumero bind:value={ficha.vision} min={0} max={10000} ancho={45} sufijo="m" titulo="Cuánto ve la ficha en la oscuridad de una mazmorra, en metros (una casilla = un metro; clic en el campo y rueda del ratón para ajustar)" />
+        <CampoNumero bind:value={ficha.vision} min={0} max={10000} ancho={45} sufijo="m" titulo="Visión nocturna" />
+        <!-- Una ficha única recuerda su luz actual (como su vida actual): se escribe aquí y llega a su instancia al momento -->
+        {#if ficha.es_unico && !editor.esBorrador}
+          <span class="luz-actual" title={ayuda("Luz que emite la instancia (estilo antocha)")}>
+            luz
+            <input
+              type="number"
+              min="0"
+              max="10000"
+              value={partida.fichaActual(ficha.id)?.luz ?? 0}
+              onchange={(e) => void partida.ponerLuzFicha(ficha.id, e.currentTarget.valueAsNumber)}
+              onkeydown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+            />
+          </span>
+        {/if}
       </div>
 
       <!-- Los parámetros de la partida, uno por fila y en su orden -->
@@ -622,6 +636,9 @@
   .campos-grid { flex: 1; min-width: 300px; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 12px; align-items: center; }
   .et { color: #a1a1aa; font-size: 11px; }
   .celda { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .luz-actual { display: flex; align-items: center; gap: 4px; color: #a1a1aa; font-size: 12px; }
+  .luz-actual input { width: 52px; background: #09090b; border: 1px solid #3f3f46; color: white; padding: 2px 4px; border-radius: 3px; font-size: 12px; }
+  .luz-actual input:focus { border-color: #3b82f6; outline: none; }
   .celda .input-texto { width: 27ch; max-width: 100%; flex: none; }
 
   .check { cursor: pointer; display: inline-flex; align-items: center; gap: 5px; color: #a1a1aa; font-size: 11px; white-space: nowrap; }

@@ -158,7 +158,8 @@ struct LineaDeltaRef<'a> {
 /// encuentra una partida de formato MAYOR no la abre ni la compacta: si lo hiciera, descartaría lo que no entiende y lo
 /// borraría al guardar. Las partidas de antes de este campo cuentan como 0.
 /// 2: mazmorras (`Mapa.mazmorra`, deltas `MazmorraCambiada` y `PuertaAlternada`).
-pub const VERSION_FORMATO: u32 = 2;
+/// 3: la luz que emite una instancia (`Instancia.luz`, dentro de `InstanciaModificada`).
+pub const VERSION_FORMATO: u32 = 3;
 
 /// Solo la versión de formato, para leerla aunque el resto del snapshot no se pueda interpretar.
 #[derive(Deserialize)]
@@ -514,6 +515,12 @@ impl EstadoPartida {
                         }
                     }
                 }
+                // La luz de una ficha única que se escribe en la ficha llega a su instancia
+                if let Some(CambioEntidad::Luz(l)) = cambios.iter().rev().find(|c| matches!(c, CambioEntidad::Luz(_))) {
+                    for inst in self.instancias_activas.iter_mut().filter(|i| i.base.id == *id && i.base.es_unico) {
+                        inst.luz = *l;
+                    }
+                }
                 // Si el cuerpo creció, puede salirse del mapa: se reencaja
                 if cambios.iter().any(|c| matches!(c, CambioEntidad::Cuerpo(_))) {
                     self.reencajar_instancias(|i| i.base.id == *id);
@@ -558,6 +565,13 @@ impl EstadoPartida {
                     self.instancias_activas[pos] = inst.clone();
                 } else if matches!(delta, DeltaPartida::InstanciaCreada(_)) {
                     self.instancias_activas.push(inst.clone());
+                }
+                // Una ficha ÚNICA recuerda su luz aunque se borre su instancia (la ficha y la copia de cada instancia suya)
+                if inst.base.es_unico {
+                    let bases = self.banco_entidades.iter_mut().chain(self.instancias_activas.iter_mut().map(|i| &mut i.base));
+                    for base in bases.filter(|b| b.id == inst.base.id) {
+                        base.luz = inst.luz;
+                    }
                 }
                 batalla::al_llegar(self, inst.id_instancia, antes_visible_aqui);
             }
@@ -945,7 +959,7 @@ pub(crate) mod tests {
                 miniatura_url: None,
                 foto_encuadre: Default::default(),
                 archivos_adjuntos: vec![],
-                es_unico: false, vision: 0, plantilla_id: None, actuales: vec![],
+                es_unico: false, vision: 0, plantilla_id: None, actuales: vec![], luz: 0,
                 propietarios: vec![],
             },
             valores_actuales: vec![ValorActual { id_definicion: ID_VIDA, valor: vida }],
@@ -956,7 +970,7 @@ pub(crate) mod tests {
             orden: id,
             capa: 0,
             oculto: false,
-            atenuada: false,
+            atenuada: false, luz: 0,
         }
     }
 

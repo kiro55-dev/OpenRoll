@@ -542,11 +542,11 @@ mod tests {
             variables: vec![ValorVariable { id_definicion: 1, valor: fuerza, opcionales: vec![], eleccion: 0, parametros_marcados: vec![] }, ValorVariable { id_definicion: 2, valor: 9, opcionales: vec![], eleccion: 0, parametros_marcados: vec![] }],
             pasos_valor: vec![],
             cuerpo: Cuerpo::Pequenio, zona_id: 1, foto_url: None, miniatura_url: None, foto_encuadre: Default::default(),
-            archivos_adjuntos: vec![], es_unico: false, vision: 0, plantilla_id: None, actuales: vec![], propietarios,
+            archivos_adjuntos: vec![], es_unico: false, vision: 0, plantilla_id: None, actuales: vec![], luz: 0, propietarios,
         };
         let inst = |id: u16, base: Entidad| Instancia {
             id_instancia: id, id_mapa: None, base, valores_actuales: vec![], coordenadas: Coordenada::NoPuesto,
-            activo: true, rotacion: 0, espejo: false, orden: 0, capa: 0, oculto: false, atenuada: false,
+            activo: true, rotacion: 0, espejo: false, orden: 0, capa: 0, oculto: false, atenuada: false, luz: 0,
         };
         e.jugadores = vec![Jugador { id: 3, nombre: "Ana".into() }];
         e.instancias_activas = vec![inst(1, ficha(1, vec![3], 12)), inst(2, ficha(2, vec![], 4))];

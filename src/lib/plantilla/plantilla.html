@@ -295,7 +295,7 @@
     const lado = (i) => el("input", { type: "number", min: 1, max: MAX_CUERPO, value: estado.cuerpo[i],
       oninput: (e) => { estado.cuerpo[i] = acotar(e.target.value, 1, MAX_CUERPO); colocar(); marcar(); } });
     fila("Cuerpo", lado(0), el("span", { class: "unidad", texto: "×" }), lado(1), el("span", { class: "unidad", texto: "casillas" }));
-    fila("Visión nocturna", el("input", { type: "number", min: 0, max: MAX_VISION, value: estado.vision,
+    fila("Visión", el("input", { type: "number", min: 0, max: MAX_VISION, value: estado.vision,
       oninput: (e) => { estado.vision = acotar(e.target.value, 0, MAX_VISION); marcar(); } }), el("span", { class: "unidad", texto: "m" }));
 
     for (const d of defs.parametros) {

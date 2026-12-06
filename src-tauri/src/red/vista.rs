@@ -257,7 +257,7 @@ mod tests {
             id, nombre: format!("F{id}"), tipo: TipoEntidad::Enemigo,
             parametros: vec![p(ID_VIDA, 20, false), p(ID_ARMADURA, 12, true), p(ID_VELOCIDAD, 6, true), p(ID_RANGO_ARMA, 1, true)],
             variables: vec![], pasos_valor: vec![], cuerpo: Cuerpo::Pequenio, zona_id: 1, foto_url: None, miniatura_url: None, foto_encuadre: Default::default(),
-            archivos_adjuntos: vec![Some(format!("archivos/entidad_{id}/notas.txt"))], es_unico: false, vision: 0, plantilla_id: None, actuales: vec![], propietarios,
+            archivos_adjuntos: vec![Some(format!("archivos/entidad_{id}/notas.txt"))], es_unico: false, vision: 0, plantilla_id: None, actuales: vec![], luz: 0, propietarios,
         }
     }
 
@@ -266,7 +266,7 @@ mod tests {
             id_instancia: id, id_mapa, base,
             valores_actuales: vec![ValorActual { id_definicion: ID_VIDA, valor: 15 }],
             coordenadas: if id_mapa.is_some() { Coordenada::Casilla(Casilla { x: 1, y: 1 }) } else { Coordenada::NoPuesto },
-            activo: true, rotacion: 0, espejo: false, orden: id, capa: 0, oculto: false, atenuada: false,
+            activo: true, rotacion: 0, espejo: false, orden: id, capa: 0, oculto: false, atenuada: false, luz: 0,
         }
     }
 

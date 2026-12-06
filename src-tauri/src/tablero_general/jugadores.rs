@@ -212,7 +212,7 @@ mod tests {
             miniatura_url: None,
             foto_encuadre: Default::default(),
             archivos_adjuntos: vec![],
-            es_unico: false, vision: 0, plantilla_id: None, actuales: vec![],
+            es_unico: false, vision: 0, plantilla_id: None, actuales: vec![], luz: 0,
             propietarios,
         }
     }
@@ -263,7 +263,7 @@ mod tests {
             orden: 0,
             capa: 0,
             oculto: false,
-            atenuada: false,
+            atenuada: false, luz: 0,
         }];
         e
     }

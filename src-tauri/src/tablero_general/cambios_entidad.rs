@@ -33,6 +33,8 @@ pub enum CambioEntidad {
     Unico(bool),
     /// Los valores actuales de una ficha única (ver `Entidad.actuales`); también llegan a su instancia.
     Actuales(Vec<ValorActual>),
+    /// La luz actual de una ficha única (ver `Entidad.luz`); también llega a su instancia.
+    Luz(u16),
     Propietarios(Vec<IdJugador>),
 }
 
@@ -91,6 +93,9 @@ pub fn entre(antes: &Entidad, despues: &Entidad) -> Vec<CambioEntidad> {
     if antes.es_unico != despues.es_unico {
         cambios.push(CambioEntidad::Unico(despues.es_unico));
     }
+    if antes.luz != despues.luz {
+        cambios.push(CambioEntidad::Luz(despues.luz));
+    }
     if antes.actuales != despues.actuales {
         cambios.push(CambioEntidad::Actuales(despues.actuales.clone()));
     }
@@ -135,6 +140,7 @@ pub fn aplicar(e: &mut Entidad, cambios: &[CambioEntidad]) {
             CambioEntidad::Adjuntos(a) => e.archivos_adjuntos = a.clone(),
             CambioEntidad::Unico(u) => e.es_unico = *u,
             CambioEntidad::Actuales(a) => e.actuales = a.clone(),
+            CambioEntidad::Luz(l) => e.luz = *l,
             CambioEntidad::Propietarios(p) => e.propietarios = p.clone(),
         }
     }
@@ -159,7 +165,7 @@ mod tests {
             miniatura_url: Some("miniaturas/ficha/entidad_1_1.webp".into()),
             foto_encuadre: Default::default(),
             archivos_adjuntos: vec![Some("archivos/entidad_1/notas.txt".into())],
-            es_unico: false, vision: 0, plantilla_id: None, actuales: vec![],
+            es_unico: false, vision: 0, plantilla_id: None, actuales: vec![], luz: 0,
             propietarios: vec![],
         }
     }

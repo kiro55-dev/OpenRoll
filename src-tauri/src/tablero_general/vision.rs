@@ -77,7 +77,27 @@ pub fn cuerpo_de(inst: &Instancia, r: Rejilla) -> Vec<Celda> {
     celdas
 }
 
-/// Las fichas de jugador que miran en ese mapa.
+/// Lo máximo de fuentes de luz de fichas que cuentan en un mapa (cada una es un polígono de visión más: no es para llenar el mapa de antorchas).
+const MAX_LUCES_DE_FICHAS: usize = 50;
+
+/// Las luces que emiten las fichas de ese mapa: centro de su cuerpo (el mismo punto de vista que un observador) y radio en casillas. Cuentan
+/// las instancias PUESTAS con `luz > 0`, de jugadores o del host (la antorcha de un enemigo también ilumina), pero no las ocultas: a los
+/// jugadores no debe llegarles nada de ellas, ni su luz.
+pub fn luces_de_fichas(mapa: &Mapa, instancias: &[Instancia]) -> Vec<(f64, f64, f64)> {
+    instancias
+        .iter()
+        .filter(|i| i.id_mapa == Some(mapa.id) && !i.oculto && i.luz > 0)
+        .filter_map(|i| {
+            let Coordenada::Casilla(c) = i.coordenadas else { return None };
+            let (ancho, alto) = lados_instancia(i);
+            let (x0, y0, _, _) = rectangulo(c, (ancho, alto));
+            Some((f64::from(x0) + f64::from(ancho) / 2.0, f64::from(y0) + f64::from(alto) / 2.0, f64::from(i.luz)))
+        })
+        .take(MAX_LUCES_DE_FICHAS)
+        .collect()
+}
+
+/// Las fichas de jugador que miran en ese mapa. Su alcance a oscuras es el mayor de su visión nocturna y de la luz que emiten.
 pub fn observadores(mapa: &Mapa, instancias: &[Instancia]) -> Vec<Observador> {
     let r = Rejilla::de(mapa);
     instancias
@@ -94,7 +114,7 @@ pub fn observadores(mapa: &Mapa, instancias: &[Instancia]) -> Vec<Observador> {
             Some(Observador {
                 x: f64::from(x0) + f64::from(ancho) / 2.0,
                 y: f64::from(y0) + f64::from(alto) / 2.0,
-                radio: f64::from(i.base.vision),
+                radio: f64::from(i.base.vision.max(i.luz)),
                 cuerpo,
                 jugadores: i.base.propietarios.clone(),
             })
@@ -248,15 +268,14 @@ fn dentro_del_radio(ox: f64, oy: f64, (x, y): Celda, radio: f64) -> bool {
     cx * cx + cy * cy <= radio * radio + 1e-9
 }
 
-/// Las casillas oscuras que no ilumina ninguna luz.
-fn apagadas(r: Rejilla, m: &Mazmorra, tapa: &HashSet<Borde>) -> HashSet<Celda> {
+/// Las casillas oscuras que no ilumina ninguna luz: las de la mazmorra y las que llevan las fichas (`luces_de_fichas`).
+fn apagadas(r: Rejilla, m: &Mazmorra, tapa: &HashSet<Borde>, de_fichas: &[(f64, f64, f64)]) -> HashSet<Celda> {
     let mut oscuras: HashSet<Celda> = mazmorra::casillas_de(&m.oscuro).filter(|&(x, y)| x < r.columnas && y < r.filas).collect();
-    for l in &m.luces {
+    let luces = m.luces.iter().map(|l| (f64::from(l.x) + 0.5, f64::from(l.y) + 0.5, f64::from(l.radio))).chain(de_fichas.iter().copied());
+    for (ox, oy, radio) in luces {
         if oscuras.is_empty() {
             break;
         }
-        let (ox, oy) = (f64::from(l.x) + 0.5, f64::from(l.y) + 0.5);
-        let radio = f64::from(l.radio);
         let pol = poligono(r, tapa, ox, oy);
         oscuras.retain(|&c| !(dentro_del_radio(ox, oy, c, radio) && pol.contiene(f64::from(c.0) + 0.5, f64::from(c.1) + 0.5)));
     }
@@ -354,7 +373,7 @@ pub fn calcular(mapa: &Mapa, instancias: &[Instancia]) -> Option<VisionMapa> {
     let m = mapa.mazmorra.as_ref()?;
     let r = Rejilla::de(mapa);
     let tapa = bloqueos(m);
-    let apagadas = apagadas(r, m, &tapa);
+    let apagadas = apagadas(r, m, &tapa, &luces_de_fichas(mapa, instancias));
     let Vistas { visibles, en_sombra, parcial } = ven(r, &tapa, &apagadas, &observadores(mapa, instancias));
     let suelo = mazmorra::casillas_de(&m.suelo).collect();
     Some(VisionMapa { rejilla: Some(r), visibles, suelo, apagadas, en_sombra, parcial })
@@ -373,7 +392,7 @@ pub fn ve_puerta(mapa: &Mapa, instancias: &[Instancia], jugador: IdJugador, bord
     for b in mazmorra::grupo_puerta(m, borde) {
         tapa.remove(&b);
     }
-    let visibles = ven(r, &tapa, &apagadas(r, m, &tapa), &suyos).visibles;
+    let visibles = ven(r, &tapa, &apagadas(r, m, &tapa, &luces_de_fichas(mapa, instancias)), &suyos).visibles;
     mazmorra::lados_de_borde(r, borde).into_iter().flatten().any(|c| visibles.contains(&c))
 }
 
@@ -650,7 +669,7 @@ mod tests {
                 miniatura_url: None,
                 foto_encuadre: Default::default(),
                 archivos_adjuntos: vec![],
-                es_unico: false, vision, plantilla_id: None, actuales: vec![],
+                es_unico: false, vision, plantilla_id: None, actuales: vec![], luz: 0,
                 propietarios,
             },
             valores_actuales: vec![],
@@ -661,7 +680,7 @@ mod tests {
             orden: 0,
             capa: 0,
             oculto: false,
-            atenuada: false,
+            atenuada: false, luz: 0,
         }
     }
 
@@ -786,6 +805,45 @@ mod tests {
         let tapada = Mazmorra { luces: vec![Luz { x: 8, y: 2, radio: 2 }], muros, ..m };
         let v = calcular(&mapa_con(tapada), &[]).unwrap();
         assert!(v.apagadas.contains(&(6, 2)) && !v.apagadas.contains(&(8, 2)));
+    }
+
+    #[test]
+    fn la_luz_de_una_ficha_alcanza_lo_que_su_vision_no_y_se_aplica_el_mayor() {
+        let m = Mazmorra { suelo: todo(0, 19, 0, 7), oscuro: todo(0, 19, 0, 7), ..Default::default() };
+        let con = |vision: u16, luz: u16| {
+            let mut f = ficha(1, 2, 2, vision, vec![1]);
+            f.luz = luz;
+            calcular(&mapa_con(m.clone()), &[f]).unwrap()
+        };
+        // Visión 2: llega a 4; con una luz de 6, hasta 8; con luz menor que la visión manda la visión
+        assert!(con(2, 0).visibles.contains(&(4, 2)) && !con(2, 0).visibles.contains(&(5, 2)));
+        assert!(con(2, 6).visibles.contains(&(8, 2)) && !con(2, 6).visibles.contains(&(9, 2)));
+        assert!(con(2, 1).visibles.contains(&(4, 2)) && !con(2, 1).visibles.contains(&(5, 2)));
+    }
+
+    #[test]
+    fn la_luz_de_una_ficha_ilumina_para_los_demas_pero_no_atraviesa_muros_ni_si_esta_oculta() {
+        // Una sala oscura: el observador (jugador 1) está lejos, sin visión; otra ficha del host lleva una antorcha de 2 m
+        let m = Mazmorra { suelo: todo(0, 9, 0, 7), oscuro: todo(0, 9, 0, 7), ..Default::default() };
+        let observador = ficha(1, 1, 1, 0, vec![1]);
+        let mut antorcha = ficha(2, 5, 1, 0, vec![]);
+        antorcha.luz = 2;
+        let v = calcular(&mapa_con(m.clone()), &[observador.clone(), antorcha.clone()]).unwrap();
+        assert!(v.visibles.contains(&(5, 1)) && v.visibles.contains(&(6, 1)), "lo ve iluminado desde lejos");
+        assert!(!v.visibles.contains(&(8, 1)), "más allá de su luz, a oscuras");
+        // Oculta, o sin colocar: no ilumina
+        let mut oculta = antorcha.clone();
+        oculta.oculto = true;
+        assert!(!calcular(&mapa_con(m.clone()), &[observador.clone(), oculta]).unwrap().visibles.contains(&(6, 1)));
+        let mut sin_colocar = antorcha.clone();
+        sin_colocar.coordenadas = Coordenada::NoPuesto;
+        assert!(!calcular(&mapa_con(m.clone()), &[observador.clone(), sin_colocar]).unwrap().visibles.contains(&(6, 1)));
+        // Un muro entre la antorcha y el observador tapa la luz (y la vista)
+        let muros = (0..8).map(|y| muro(3, y, true)).collect();
+        let con_muro = Mazmorra { muros, ..m };
+        let v = calcular(&mapa_con(con_muro), &[observador, antorcha]).unwrap();
+        assert!(v.apagadas.contains(&(2, 1)) && !v.apagadas.contains(&(5, 1)));
+        assert!(!v.visibles.contains(&(5, 1)));
     }
 
     #[test]
@@ -931,7 +989,7 @@ mod tests_penumbra {
     fn vision_de(m: &Mazmorra, radio: f64) -> VisionMapa {
         let r = Rejilla { columnas: 20, filas: 20 };
         let tapa = bloqueos(m);
-        let apagadas = apagadas(r, m, &tapa);
+        let apagadas = apagadas(r, m, &tapa, &[]);
         let obs = vec![Observador { x: 7.5, y: 15.5, radio, cuerpo: vec![(7, 15)], jugadores: vec![1] }];
         let Vistas { visibles, en_sombra, parcial } = ven(r, &tapa, &apagadas, &obs);
         let suelo = mazmorra::casillas_de(&m.suelo).collect();

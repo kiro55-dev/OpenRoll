@@ -652,6 +652,11 @@ pub struct Entidad {
     /// únicas está vacío (`instancias::normalizar_actuales`).
     #[serde(default)]
     pub actuales: Vec<ValorActual>,
+    /// La luz actual (m) de una ficha ÚNICA, como su vida actual: se mantiene al día con la de su instancia (`Instancia.luz`), sobrevive
+    /// a que se borre y la siguiente instancia nace con ella. Es de Rust (`modificar_entidad` la conserva; la cambian `poner_luz` y
+    /// `poner_luz_ficha`). 0 si la ficha no es única. Solo la ven el host y los dueños.
+    #[serde(default)]
+    pub luz: u16,
 
     /// Jugadores que controlan la ficha (la ven entera, la editan, mueven sus instancias...), sin el host,
     /// que siempre puede todo. Vacío = solo el host. Ver `jugadores.rs` y `visibilidad.rs`.
@@ -691,6 +696,8 @@ struct EntidadGuardada {
     es_unico: bool,
     #[serde(default)]
     actuales: Vec<ValorActual>,
+    #[serde(default)]
+    luz: u16,
     #[serde(default)]
     propietarios: Vec<IdJugador>,
 
@@ -740,6 +747,7 @@ impl From<EntidadGuardada> for Entidad {
             archivos_adjuntos: g.archivos_adjuntos,
             es_unico: g.es_unico,
             actuales: g.actuales,
+            luz: g.luz,
             propietarios: g.propietarios,
         }
     }
@@ -789,6 +797,12 @@ pub struct Instancia {
     /// parámetro con `atenuar_si_negativo` a 0 o menos) aunque ese parámetro sea privado y no llegue su valor.
     #[serde(default)]
     pub atenuada: bool,
+
+    /// La luz que emite esta ficha ahora, en metros (una antorcha): 0 = ninguna. Ilumina para todos (como una luz de la mazmorra
+    /// que se mueve con ella, ver `vision::luces_de_fichas`) y, con la visión nocturna de la ficha (`Entidad.vision`), lo que ve ella es el
+    /// mayor de los dos. Solo la ven el host y los dueños de la ficha (`visibilidad::vista_jugador` la pone a 0 a los demás).
+    #[serde(default)]
+    pub luz: u16,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

@@ -23,6 +23,7 @@
   import { apuntarArea } from '$lib/apuntarArea.svelte';
   import { modoCreador } from '$lib/modoCreador.svelte';
   import { haySeleccion, puertaEn } from '$lib/mazmorra';
+  import { zonaSoltar, esImagenArrastrada } from '$lib/arrastreSO';
   import { dibujarMazmorra } from '$lib/dibujoMazmorra';
   import { vistaJugador, comoJugador } from '$lib/vistaJugador.svelte';
   import { dibujarZona } from '$lib/fichasTablero';
@@ -1149,6 +1150,7 @@
   class:creando={modoCreador.activo && !esJugador}
   bind:this={contenedor}
   data-destino="tablero"
+  use:zonaSoltar={{ acepta: (a) => !esJugador && hayMapa && !vistaJugador.activa && a.some((x) => esImagenArrastrada(x, 'mapa')) }}
   data-conserva-foco
   role="application"
   aria-label="Tablero de juego"

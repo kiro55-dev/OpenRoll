@@ -953,14 +953,14 @@ mod tests {
         Entidad {
             id, nombre: format!("F{id}"), tipo: TipoEntidad::Enemigo, parametros, variables: vec![], pasos_valor: vec![],
             cuerpo: Cuerpo::Pequenio, zona_id: 1, foto_url: None, miniatura_url: None, foto_encuadre: Default::default(),
-            archivos_adjuntos: vec![], es_unico: false, vision: 0, plantilla_id: None, actuales: vec![], propietarios: vec![],
+            archivos_adjuntos: vec![], es_unico: false, vision: 0, plantilla_id: None, actuales: vec![], luz: 0, propietarios: vec![],
         }
     }
 
     fn instancia(id: u16, base: Entidad) -> Instancia {
         Instancia {
             id_instancia: id, id_mapa: None, valores_actuales: valores_iniciales(&parametros_por_defecto(), &base), base,
-            coordenadas: Coordenada::NoPuesto, activo: true, rotacion: 0, espejo: false, orden: 0, capa: 0, oculto: false, atenuada: false,
+            coordenadas: Coordenada::NoPuesto, activo: true, rotacion: 0, espejo: false, orden: 0, capa: 0, oculto: false, atenuada: false, luz: 0,
         }
     }
 
