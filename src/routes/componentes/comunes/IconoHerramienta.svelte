@@ -1,0 +1,27 @@
+<!-- src/routes/componentes/comunes/IconoHerramienta.svelte -->
+<!-- El icono de una herramienta del modo creador. La mayoría son un carácter (`HERRAMIENTAS[].icono`); Puertas (la hoja con su
+     barrido, como en un plano) y Zona inicial (entrar: una flecha hacia un marco, en blanco y negro) se dibujan. -->
+<script lang="ts">
+  import type { Herramienta } from "$lib/modoCreador.svelte";
+
+  let { herramienta, icono, tam = 18 }: { herramienta: Herramienta; icono: string; tam?: number } = $props();
+</script>
+
+{#if herramienta === "puertas"}
+  <svg width={tam} height={tam} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+    <!-- Los dos trozos de muro a los lados del hueco -->
+    <rect x="2.5" y="19" width="3" height="3" />
+    <rect x="18.5" y="19" width="3" height="3" />
+    <!-- La hoja, abierta, y el arco que barre al abrirse -->
+    <rect x="5" y="3" width="2" height="16" />
+    <path d="M7 3 A 12 12 0 0 1 19 15 L 19 19" stroke-linecap="round" />
+  </svg>
+{:else if herramienta === "inicial"}
+  <svg width={tam} height={tam} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <!-- El marco de la puerta y la flecha que entra -->
+    <path d="M13 4 H20 V20 H13" />
+    <path d="M3 12 H15 M11 8 L15 12 L11 16" />
+  </svg>
+{:else}
+  {icono}
+{/if}

@@ -21,7 +21,7 @@ use crate::tablero_general::archivos;
 use crate::tablero_general::cambios_entidad::{self, CambioEntidad};
 use crate::tablero_general::dados::tirar_dado_de;
 use crate::tablero_general::estado::EstadoPartida;
-use crate::tablero_general::instancias::Destino;
+use crate::tablero_general::instancias::{self, Destino};
 use crate::tablero_general::jugadores::{
     adjunto_permitido_a_jugador, cambio_permitido, controla_entidad, controla_instancia, imagen_permitida_a_jugador,
     texto_permitido_a_jugador, MAX_TEXTO_JUGADOR,
@@ -178,6 +178,20 @@ fn mapa_compartido(est: &EstadoPartida, id_mapa: u16) -> Result<(), String> {
 /// El destino de una ficha: fuera del tablero, o una casilla de un mapa compartido.
 fn destino_ok(est: &EstadoPartida, d: &Option<Destino>) -> Result<(), String> {
     d.as_ref().map_or(Ok(()), |d| mapa_compartido(est, d.id_mapa))
+}
+
+/// Con «negro fuera» en el mapa, un jugador solo pone sus fichas en lo descubierto de la mazmorra (`vision::en_lo_descubierto`):
+/// se mira dónde quedarían de verdad (las mismas funciones que luego registran el cambio, con el encaje en el borde del mapa).
+fn en_lo_descubierto(est: &EstadoPartida, deltas: Result<Vec<crate::tablero_general::estado::DeltaPartida>, String>) -> Result<(), String> {
+    use crate::tablero_general::estado::DeltaPartida as D;
+    for d in deltas? {
+        if let D::InstanciaCreada(i) | D::InstanciaModificada(i) = &d {
+            if !crate::tablero_general::vision::en_lo_descubierto(est, i) {
+                return Err("Solo puedes poner tus fichas en lo que se ha descubierto de la mazmorra".into());
+            }
+        }
+    }
+    Ok(())
 }
 
 fn grupo_ok(n: usize) -> Result<(), String> {
@@ -358,7 +372,8 @@ pub fn permitida_con(est: &EstadoPartida, jugador: IdJugador, p: &Peticion, subi
         }
         Peticion::MoverInstancia { id_instancia, destino } => {
             instancia_suya(est, jugador, *id_instancia)?;
-            destino_ok(est, destino)
+            destino_ok(est, destino)?;
+            en_lo_descubierto(est, instancias::mover(est, *id_instancia, *destino).map(|d| vec![d]))
         }
         Peticion::AlternarPuerta { id_mapa, borde } => {
             mapa_compartido(est, *id_mapa)?;
@@ -369,11 +384,12 @@ pub fn permitida_con(est: &EstadoPartida, jugador: IdJugador, p: &Peticion, subi
                 Err("Solo puedes abrir una puerta que veas con tus fichas".into())
             }
         }
-        Peticion::MoverInstancias { ids, id_mapa, .. } => {
+        Peticion::MoverInstancias { ids, id_mapa, dx, dy } => {
             grupo_ok(ids.len())?;
             sin_repetidos(ids)?;
             mapa_compartido(est, *id_mapa)?;
-            ids.iter().try_for_each(|id| instancia_suya(est, jugador, *id))
+            ids.iter().try_for_each(|id| instancia_suya(est, jugador, *id))?;
+            en_lo_descubierto(est, instancias::mover_grupo(est, ids, *id_mapa, *dx, *dy))
         }
         Peticion::RotarInstancia { id_instancia }
         | Peticion::EspejarInstancia { id_instancia }
@@ -383,14 +399,17 @@ pub fn permitida_con(est: &EstadoPartida, jugador: IdJugador, p: &Peticion, subi
         Peticion::InstanciarEntidad { id_entidad, destino } => {
             ficha_suya(est, jugador, *id_entidad)?;
             destino_ok(est, destino)?;
-            caben_instancias(est, jugador, &[*id_entidad])
+            caben_instancias(est, jugador, &[*id_entidad])?;
+            en_lo_descubierto(est, instancias::instanciar(est, *id_entidad, *destino, false).map(|d| vec![d]))
         }
         Peticion::InstanciarEntidades { ids, destino } => {
             grupo_ok(ids.len())?;
             sin_repetidos(ids)?;
             destino_ok(est, destino)?;
             ids.iter().try_for_each(|id| ficha_suya(est, jugador, *id))?;
-            caben_instancias(est, jugador, ids)
+            caben_instancias(est, jugador, ids)?;
+            let destinos = partida::destinos_de_grupo(est, ids, *destino)?;
+            en_lo_descubierto(est, ids.iter().zip(destinos).map(|(id, d)| instancias::instanciar(est, *id, d, false)).collect())
         }
         Peticion::ModificarEntidad { entidad } => entidad_modificable(est, jugador, entidad, subidas),
         Peticion::IniciarBorradorEntidad { zona_id, foto_url } => {
@@ -957,6 +976,31 @@ mod tests {
         // Con «nada visual», tampoco
         e.restriccion_jugadores = crate::tablero_general::jugadores::RestriccionJugadores::Visual;
         assert!(ok(&e, 1, puerta(3)).is_err());
+    }
+
+    #[test]
+    fn con_negro_fuera_un_jugador_solo_pone_sus_fichas_en_lo_descubierto() {
+        use crate::tablero_general::mazmorra::{Mazmorra, Tramo};
+        let mut e = estado();
+        // Suelo OSCURO en (0..5, 0..5) (la ficha de Luis, en (1, 1) sin visión nocturna, solo ve su casilla); descubierta solo
+        // la zona inicial (0..1, 0..1); la ficha de Ana está fuera del mapa ahora
+        e.instancias_activas[0].coordenadas = crate::tablero_general::modelos::Coordenada::NoPuesto;
+        e.mapas[0].mazmorra = Some(Mazmorra {
+            suelo: (0..6).map(|y| Tramo { y, x0: 0, x1: 5, v: 1 }).collect(),
+            oscuro: (0..6).map(|y| Tramo { y, x0: 0, x1: 5, v: 1 }).collect(),
+            inicial: (0..2).map(|y| Tramo { y, x0: 0, x1: 1, v: 1 }).collect(),
+            ocultar_fuera: true,
+            ..Default::default()
+        });
+        let a = |x: u16, y: u16| json!({ "cmd": "mover_instancia", "idInstancia": 1, "destino": { "id_mapa": 1, "casilla": { "x": x, "y": y } } });
+        assert!(ok(&e, 1, a(1, 1)).is_ok(), "zona inicial");
+        assert!(ok(&e, 1, a(4, 4)).is_err(), "suelo sin descubrir");
+        assert!(ok(&e, 1, a(9, 9)).is_err(), "fuera de la mazmorra");
+        assert!(ok(&e, 1, json!({ "cmd": "instanciar_entidad", "idEntidad": 10, "destino": { "id_mapa": 1, "casilla": { "x": 9, "y": 9 } } })).is_err());
+        assert!(ok(&e, ID_HOST, a(9, 9)).is_ok(), "el host pone donde quiera");
+        // Sin «negro fuera», donde quiera
+        e.mapas[0].mazmorra.as_mut().unwrap().ocultar_fuera = false;
+        assert!(ok(&e, 1, a(9, 9)).is_ok());
     }
 
     #[test]

@@ -375,7 +375,7 @@ mod tests {
     #[test]
     fn la_mazmorra_de_un_mapa_no_le_llega_a_un_jugador() {
         let mut con = mapa(1, 1, "imagenes/a.png", true);
-        con.mazmorra = Some(crate::tablero_general::mazmorra::Mazmorra { metros_casilla: 3.0, ..Default::default() });
+        con.mazmorra = Some(crate::tablero_general::mazmorra::Mazmorra { ocultar_fuera: true, ..Default::default() });
         let mapas = vec![con];
         assert!(mapas_para(ID_HOST, &mapas, &[])[0].mazmorra.is_some(), "el host la ve");
         assert!(mapas_para(4, &mapas, &[])[0].mazmorra.is_none());

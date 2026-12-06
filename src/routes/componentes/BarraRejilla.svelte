@@ -3,9 +3,10 @@
   import { ayuda } from "$lib/ajustesVista.svelte";
   import { onMount } from "svelte";
   import { partida, LIMITES_REJILLA } from "$lib/partida.svelte";
-  import { CAPAS_VISIBLES, HERRAMIENTAS, modoCreador } from "$lib/modoCreador.svelte";
+  import { ACCIONES, CAPAS_VISIBLES, HERRAMIENTAS, modoCreador } from "$lib/modoCreador.svelte";
   import { rejillaAdmiteMazmorra } from "$lib/mazmorra";
   import { vistaJugador } from "$lib/vistaJugador.svelte";
+  import IconoHerramienta from "./comunes/IconoHerramienta.svelte";
   import { rejillaDe } from "$lib/tablero";
 
   // Un mapa con demasiadas casillas no admite mazmorra (Rust lo rechazaría): se avisa en vez de dejar pintar
@@ -89,7 +90,10 @@
     title={ayuda(modoCreador.activo ? "Volver al modo normal" : "Modo creador: dibujar una mazmorra sobre la rejilla (suelo, muros, puertas, oscuridad, luces)")}
     aria-pressed={modoCreador.activo}
     disabled={!partida.mapaActual || vistaJugador.activa}
-    onclick={() => modoCreador.alternar()}>✏️</button
+    onclick={() => modoCreador.alternar()}
+    ><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"
+      ><path d="M4 20 L5 15 L16 4 L20 8 L9 19 Z" /><path d="M13.5 6.5 L17.5 10.5" /></svg
+    ></button
   >
 
   {#if modoCreador.activo}
@@ -98,25 +102,36 @@
     {:else}
       <!-- Las herramientas tienen sitio fijo: sus parámetros salen en el panel derecho, así nunca se mueven -->
       <div class="herramientas" role="toolbar" aria-label="Herramientas de la mazmorra">
+        {#each ACCIONES as a (a.id)}
+          <button
+            class="herramienta accion"
+            title={`${a.nombre}${ayuda(": " + a.ayuda) ?? ""}`}
+            aria-label={a.nombre}
+            onclick={a.ejecutar}
+            ><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"
+              >{#each a.rutas as d}<path {d} />{/each}</svg
+            ></button
+          >
+        {/each}
         {#each HERRAMIENTAS as h (h.id)}
           <button
             class="herramienta"
             class:elegida={modoCreador.herramienta === h.id}
             title={`${h.nombre}${ayuda(": " + h.ayuda) ?? ""}`}
             aria-label={h.nombre}
-            onclick={() => modoCreador.elegir(h.id)}>{h.icono}</button
+            onclick={() => modoCreador.elegir(h.id)}><IconoHerramienta herramienta={h.id} icono={h.icono} /></button
           >
         {/each}
       </div>
 
       <div class="separador" aria-hidden="true"></div>
 
-      <fieldset class="capas" title={ayuda("Qué se dibuja mientras editas. Fuera del modo creador se ve todo como siempre")}>
-        <legend>Capas visibles</legend>
+      <div class="capas" role="group" title={ayuda("Qué se dibuja mientras editas. Fuera del modo creador se ve todo como siempre")}>
+        <span class="capas-titulo">Capas visibles</span>
         {#each CAPAS_VISIBLES as c (c.id)}
           <label><input type="checkbox" bind:checked={modoCreador.ver[c.id]} /> {c.nombre}</label>
         {/each}
-      </fieldset>
+      </div>
     {/if}
   {:else}
 
@@ -210,36 +225,24 @@
     padding: 2px 4px;
   }
   .porcentaje { min-width: 32px; text-align: right; }
-  .btn-lapiz { background: none; border: 1px solid transparent; border-radius: 4px; cursor: pointer; font-size: 16px; padding: 1px 4px; }
+  .btn-lapiz { background: none; border: 1px solid transparent; border-radius: 4px; border-color: #52525b ; cursor: pointer; font-size: 16px; padding: 1px 4px; color: #d4d4d8;}
   .btn-lapiz.activo { background: #3b2f12; border-color: #f59e0b; }
-  /* Dos filas fijas de botones: se rellenan por columnas */
+  /* Una sola fila de botones: sitio fijo, nunca se mueven */
   .herramientas {
-    display: grid;
-    grid-template-rows: repeat(2, 30px);
-    grid-auto-flow: column;
-    grid-auto-columns: 32px;
+    display: flex;
     gap: 4px;
   }
   .herramienta {
     width: 32px; height: 30px; display: flex; align-items: center; justify-content: center; padding: 0;
     background: #18181b; color: #e4e4e7; border: 1px solid #3f3f46; border-radius: 4px; cursor: pointer; font-size: 16px;
   }
+  /* Las acciones (deshacer) van separadas de las herramientas con un margen */
+  .herramienta.accion { margin-right: 8px; }
   .herramienta:hover { border-color: #71717a; }
   .herramienta.elegida { background: #1e3a5f; border-color: #38bdf8; }
   .separador { align-self: stretch; width: 1px; background: #52525b; margin: 0 2px; }
-  .capas {
-    display: grid;
-    grid-template-columns: repeat(3, auto);
-    column-gap: 10px;
-    row-gap: 2px;
-    margin: 0;
-    padding: 0 8px 3px;
-    border: 1px solid #3f3f46;
-    border-radius: 4px;
-    font-size: 12px;
-    color: #d4d4d8;
-  }
-  .capas legend { padding: 0 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: #a1a1aa; }
+  .capas { display: flex; align-items: center; gap: 10px; font-size: 12px; color: #d4d4d8; }
+  .capas-titulo { font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: #a1a1aa; }
   .capas label { display: flex; align-items: center; gap: 3px; cursor: pointer; white-space: nowrap; }
   .aviso { color: #fbbf24; font-size: 12px; }
 </style>

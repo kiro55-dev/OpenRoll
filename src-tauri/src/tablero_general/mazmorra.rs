@@ -29,14 +29,10 @@ pub const MAX_LUCES: usize = 200;
 pub const MAX_CASILLAS_EDICION: usize = 250_000;
 /// Bordes como mucho en una edición.
 pub const MAX_BORDES_EDICION: usize = 20_000;
-/// Radio máximo de una luz, en metros.
+/// Radio máximo de una luz, en metros (una casilla = un metro).
 pub const MAX_RADIO_LUZ: u16 = 1000;
 /// Grosor máximo de un muro (px de la imagen del mapa).
 pub const MAX_GROSOR_MURO: u8 = 20;
-/// Metros que mide una casilla si no se dice otra cosa (lo de D&D).
-pub const METROS_CASILLA_DEFECTO: f32 = 1.5;
-pub const MIN_METROS_CASILLA: f32 = 0.1;
-pub const MAX_METROS_CASILLA: f32 = 100.0;
 
 // ========================================================
 // CAPAS EN TRAMOS
@@ -157,7 +153,7 @@ pub struct Muro {
     pub puerta: Option<bool>,
 }
 
-/// Una fuente de luz en una casilla: ilumina las casillas oscuras a `radio` metros (si las ve).
+/// Una fuente de luz en una casilla: ilumina las casillas oscuras a `radio` metros = casillas (si las ve).
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Luz {
     pub x: u16,
@@ -165,16 +161,11 @@ pub struct Luz {
     pub radio: u16,
 }
 
-fn metros_defecto() -> f32 {
-    METROS_CASILLA_DEFECTO
-}
-
-/// La mazmorra (y la luz) de un mapa. `Mapa.mazmorra` es `None` mientras no tenga nada.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+/// La mazmorra (y la luz) de un mapa. `Mapa.mazmorra` es `None` mientras no tenga nada. Una casilla mide un metro: la visión
+/// nocturna de las fichas y el radio de las luces (en metros) son casillas. (Las partidas de antes guardaban `metros_casilla`;
+/// serde lo ignora al leerlas.)
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct Mazmorra {
-    /// Metros que mide una casilla: pasa a casillas la visión nocturna de las fichas y el radio de las luces.
-    #[serde(default = "metros_defecto")]
-    pub metros_casilla: f32,
     /// Casillas que son mazmorra; el valor es su color RGBA (`empaquetar`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub suelo: Capa,
@@ -202,27 +193,18 @@ pub struct Mazmorra {
     /// (ahí todo lo no recibido ya es negro, y así no se revela la silueta).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub niebla: Capa,
-}
-
-impl Default for Mazmorra {
-    fn default() -> Self {
-        Mazmorra {
-            metros_casilla: METROS_CASILLA_DEFECTO,
-            suelo: vec![],
-            oscuro: vec![],
-            inicial: vec![],
-            explorado: vec![],
-            muros: vec![],
-            luces: vec![],
-            ocultar_fuera: false,
-            visible: vec![],
-            niebla: vec![],
-        }
-    }
+    /// SOLO en lo que recibe un jugador (derivado): lo visible que toca algo que no se ve por estar A OSCURAS (no por un muro),
+    /// que se pinta a media luz para que el borde de la oscuridad no sea un corte seco.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub penumbra: Capa,
+    /// SOLO en lo que recibe un jugador (derivado): las casillas que se ven EN PARTE (el borde del cono que dejan las esquinas),
+    /// con `v` = el porcentaje visto (1..=99), para pintarlas con una claridad proporcional.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parcial: Capa,
 }
 
 impl Mazmorra {
-    /// No tiene nada que guardar (ni siquiera otra escala): el mapa vuelve a `mazmorra: None`.
+    /// No tiene nada que guardar: el mapa vuelve a `mazmorra: None`.
     pub fn vacia(&self) -> bool {
         *self == Mazmorra::default()
     }
@@ -265,7 +247,6 @@ pub enum EdicionMazmorra {
     Estilo { casillas: Capa, bordes: Vec<Borde>, luces: Vec<Casilla>, cambio: CambioEstilo },
     /// Borra lo seleccionado: el suelo (con sus muros automáticos, que salen con `muro`), los muros y las luces.
     Borrar { casillas: Capa, bordes: Vec<Borde>, luces: Vec<Casilla>, muro: EstiloMuro },
-    MetrosCasilla(f32),
     /// Lo que no es mazmorra se ve negro (o vuelve a verse).
     OcultarFuera(bool),
     /// Los jugadores olvidan lo explorado (vuelven a ver solo la zona inicial y lo que ven ahora).
@@ -275,8 +256,6 @@ pub enum EdicionMazmorra {
 /// Los cambios ya resueltos de una edición: lo que va en el delta `MazmorraCambiada`.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct CambiosMazmorra {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub metros_casilla: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ocultar_fuera: Option<bool>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -321,9 +300,6 @@ impl CambiosMazmorra {
 /// Aplica unos cambios ya resueltos al mapa (`MazmorraCambiada`).
 pub fn aplicar(mapa: &mut Mapa, c: &CambiosMazmorra) {
     let mut m = mapa.mazmorra.take().unwrap_or_default();
-    if let Some(metros) = c.metros_casilla {
-        m.metros_casilla = metros;
-    }
     if let Some(ocultar) = c.ocultar_fuera {
         m.ocultar_fuera = ocultar;
     }
@@ -352,9 +328,6 @@ pub fn aplicar(mapa: &mut Mapa, c: &CambiosMazmorra) {
 pub fn inverso(mapa: &Mapa, c: &CambiosMazmorra) -> CambiosMazmorra {
     let antes = mapa.mazmorra.clone().unwrap_or_default();
     let mut i = CambiosMazmorra::default();
-    if c.metros_casilla.is_some() {
-        i.metros_casilla = Some(antes.metros_casilla);
-    }
     if c.ocultar_fuera.is_some() {
         i.ocultar_fuera = Some(antes.ocultar_fuera);
     }
@@ -738,14 +711,6 @@ pub fn resolver(mapa: &Mapa, edicion: &EdicionMazmorra) -> Result<CambiosMazmorr
             let unicas: BTreeSet<(u16, u16)> = luces.iter().map(|c| (c.x, c.y)).collect();
             c.luces_quitar = m.luces.iter().filter(|l| unicas.contains(&(l.x, l.y))).map(|l| Casilla { x: l.x, y: l.y }).collect();
         }
-        EdicionMazmorra::MetrosCasilla(metros) => {
-            if !metros.is_finite() || !(MIN_METROS_CASILLA..=MAX_METROS_CASILLA).contains(metros) {
-                return Err(format!("Los metros por casilla van de {MIN_METROS_CASILLA} a {MAX_METROS_CASILLA}"));
-            }
-            if (*metros - m.metros_casilla).abs() > f32::EPSILON {
-                c.metros_casilla = Some(*metros);
-            }
-        }
         EdicionMazmorra::OcultarFuera(ocultar) => {
             if *ocultar != m.ocultar_fuera {
                 c.ocultar_fuera = Some(*ocultar);
@@ -913,19 +878,17 @@ mod tests {
     }
 
     #[test]
-    fn oscuridad_zona_inicial_y_metros() {
+    fn oscuridad_y_zona_inicial() {
         let mut m = mapa();
         editar(&mut m, EdicionMazmorra::Suelo { casillas: rect(0, 0, 0, 1), color: Some(GRIS), muro: MURO });
         editar(&mut m, EdicionMazmorra::Oscuridad { casillas: rect(0, 0, 9, 7), oscuro: true });
         // La zona inicial solo cae sobre el suelo: de las 4 casillas, 2
         editar(&mut m, EdicionMazmorra::Inicial { casillas: rect(0, 0, 1, 1), visible: true });
-        editar(&mut m, EdicionMazmorra::MetrosCasilla(3.0));
         let maz = m.mazmorra.clone().unwrap();
-        assert_eq!((contar(&maz.oscuro), maz.oscuro.len(), contar(&maz.inicial), maz.metros_casilla), (80, 8, 2, 3.0));
+        assert_eq!((contar(&maz.oscuro), maz.oscuro.len(), contar(&maz.inicial)), (80, 8, 2));
         assert!(resolver(&m, &EdicionMazmorra::Inicial { casillas: rect(5, 5, 6, 6), visible: true }).unwrap().vacio());
         editar(&mut m, EdicionMazmorra::Oscuridad { casillas: rect(0, 0, 4, 7), oscuro: false });
         assert_eq!(contar(&m.mazmorra.as_ref().unwrap().oscuro), 40);
-        assert!(resolver(&m, &EdicionMazmorra::MetrosCasilla(0.0)).is_err());
         // Lo que deja de ser suelo sale de la zona inicial
         editar(&mut m, EdicionMazmorra::Suelo { casillas: rect(0, 1, 0, 1), color: None, muro: MURO });
         assert_eq!(casillas_de(&m.mazmorra.as_ref().unwrap().inicial).collect::<Vec<_>>(), vec![(0, 0)]);
@@ -978,7 +941,7 @@ mod tests {
         assert!(resolver(&m, &EdicionMazmorra::Luces { casillas: vec![Casilla { x: 0, y: 0 }], radio: Some(0) }).is_err());
         assert!(resolver(&m, &EdicionMazmorra::Muros { bordes: vec![Borde { x: 0, y: 0, vertical: true }], estilo: Some(EstiloMuro { grosor: 0, ..MURO }) }).is_err());
         let enorme = Mapa { ancho: 16000, alto: 16000, rejilla: 5, ..mapa() };
-        assert!(resolver(&enorme, &EdicionMazmorra::MetrosCasilla(2.0)).is_err());
+        assert!(resolver(&enorme, &EdicionMazmorra::OcultarFuera(true)).is_err());
     }
 
     #[test]
@@ -988,7 +951,6 @@ mod tests {
             EdicionMazmorra::Suelo { casillas: rect(1, 1, 4, 3), color: Some(GRIS), muro: MURO },
             EdicionMazmorra::Suelo { casillas: rect(2, 2, 3, 2), color: None, muro: MURO },
             EdicionMazmorra::Suelo { casillas: rect(0, 0, 1, 1), color: Some([9, 9, 9, 255]), muro: MURO },
-            EdicionMazmorra::MetrosCasilla(3.0),
             EdicionMazmorra::OcultarFuera(true),
         ];
         for e in &ediciones {

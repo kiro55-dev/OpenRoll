@@ -6,7 +6,6 @@ import { velosDeNiebla, type Mazmorra } from "$lib/mazmorra";
 describe("niebla de un jugador", () => {
   it("lo explorado que no se ve se atenúa y lo oscuro que no se ve queda a oscuras", () => {
     const m: Mazmorra = {
-      metros_casilla: 1.5,
       // Suelo en (0,0) y (1,0), los dos explorados; ahora solo se ve (0,0)
       suelo: [[0, 0, 1, 0x808080ff]],
       explorado: [[0, 0, 1, 1]],
@@ -26,7 +25,6 @@ describe("niebla de un jugador", () => {
 
   it("lo explorado y oscuro lleva solo el velo suave, no los dos", () => {
     const v = velosDeNiebla({
-      metros_casilla: 1.5,
       suelo: [[0, 0, 1, 1]],
       explorado: [[0, 0, 1, 1]],
       oscuro: [[0, 0, 1, 1]]
@@ -35,32 +33,46 @@ describe("niebla de un jugador", () => {
     expect(v.oscuro).toEqual([]);
   });
 
-  it("lo que se ve junto a una casilla a oscuras queda a media luz, salvo con un muro o una puerta cerrada en medio", () => {
-    // Fila 0: (0..2) visibles; (3,0) oscura sin ver, (0,1) niebla bajo (0,0), (1,1) niebla con muro encima, (2,1) con puerta abierta
+  it("la media luz es la que manda Rust, solo sobre lo visible (la niebla al lado no la pone)", () => {
     const m: Mazmorra = {
-      metros_casilla: 1.5,
       suelo: [[0, 0, 2, 1]],
       visible: [[0, 0, 2, 1]],
-      oscuro: [[0, 3, 3, 1]],
       niebla: [[1, 0, 2, 1]],
-      muros: [
-        { borde: { x: 1, y: 1, vertical: false }, color: [0, 0, 0, 255], grosor: 2 },
-        { borde: { x: 2, y: 1, vertical: false }, color: [0, 0, 0, 255], grosor: 2, puerta: true }
+      penumbra: [
+        [0, 2, 2, 1],
+        [3, 7, 7, 1]
       ]
     };
-    // (0,0) por la niebla de abajo, (2,0) por la oscura de la derecha y por la puerta abierta; (1,0) tiene un muro debajo
-    expect(velosDeNiebla(m).penumbra).toEqual([
-      [0, 0, 0, 1],
-      [0, 2, 2, 1]
+    expect(velosDeNiebla(m).penumbra).toEqual([[0, 2, 2, 1]]);
+  });
+
+  it("lo que se ve en parte es tan claro como la parte que se ve (sin quedar más oscuro que lo recordado)", () => {
+    const m: Mazmorra = {
+      // (0,0) suelo sin explorar visto al 25 %; (1,0) suelo explorado visto al 25 %; (2,0) explorado al 80 %; (3,0) con media luz
+      suelo: [[0, 0, 3, 1]],
+      explorado: [[0, 1, 3, 1]],
+      visible: [[0, 1, 3, 1]],
+      penumbra: [[0, 3, 3, 1]],
+      parcial: [
+        [0, 0, 1, 25],
+        [0, 2, 2, 80],
+        [0, 3, 3, 90]
+      ]
+    };
+    const v = velosDeNiebla(m);
+    expect(v.parcial).toEqual([
+      [0, 0, 0, 75],
+      [0, 1, 1, 35],
+      [0, 2, 2, 20],
+      [0, 3, 3, 50]
     ]);
-    // Cerrada, la puerta tapa (y sin la oscura de la derecha, (2,0) ya no toca nada a oscuras)
-    m.muros![1].puerta = false;
-    m.oscuro = [];
-    expect(velosDeNiebla(m).penumbra).toEqual([[0, 0, 0, 1]]);
+    // Un velo por casilla
+    expect(v.atenuado).toEqual([]);
+    expect(v.penumbra).toEqual([]);
   });
 
   it("sin nada visible, todo lo explorado se atenúa", () => {
-    const v = velosDeNiebla({ metros_casilla: 1.5, suelo: [[2, 0, 3, 1]], explorado: [[2, 0, 3, 1]] });
+    const v = velosDeNiebla({ suelo: [[2, 0, 3, 1]], explorado: [[2, 0, 3, 1]] });
     expect(v.atenuado).toEqual([[2, 0, 3, 1]]);
     expect(v.oscuro).toEqual([]);
   });

@@ -7,14 +7,14 @@
   import { ayuda } from "$lib/ajustesVista.svelte";
   import { partida } from "$lib/partida.svelte";
   import { HERRAMIENTAS, modoCreador } from "$lib/modoCreador.svelte";
-  import { MAX_GROSOR_MURO, MAX_RADIO_LUZ, METROS_CASILLA_DEFECTO, haySeleccion } from "$lib/mazmorra";
+  import { MAX_GROSOR_MURO, MAX_RADIO_LUZ, haySeleccion } from "$lib/mazmorra";
+  import IconoHerramienta from "../comunes/IconoHerramienta.svelte";
 
   const herramienta = $derived(HERRAMIENTAS.find((h) => h.id === modoCreador.herramienta) ?? HERRAMIENTAS[0]);
   const controles = $derived(modoCreador.controles);
   const seleccion = $derived(modoCreador.seleccion);
   const hayElegido = $derived(haySeleccion(seleccion));
   const mazmorra = $derived(partida.mapaActual?.mazmorra ?? null);
-  const metros = $derived(mazmorra?.metros_casilla ?? METROS_CASILLA_DEFECTO);
   const explorado = $derived((mazmorra?.explorado ?? []).reduce((n, [, x0, x1]) => n + Math.max(0, x1 - x0 + 1), 0));
   const sinControles = $derived(!controles.ver.color && !controles.ver.opacidad && !controles.ver.grosor && !controles.ver.radio);
 
@@ -29,7 +29,7 @@
 
   <div class="contenido">
     <div class="nombre">
-      <span class="icono">{herramienta.icono}</span>
+      <span class="icono"><IconoHerramienta herramienta={herramienta.id} icono={herramienta.icono} tam={16} /></span>
       <span>{herramienta.nombre}</span>
     </div>
     <p class="ayuda-herramienta">{herramienta.ayuda}</p>
@@ -46,6 +46,44 @@
       {/if}
     {/if}
 
+    {#if modoCreador.dosEstilos}
+      <div class="apartado-estilo">SUELO</div>
+      <div class="fila">
+        <label for="creador-suelo-color">Color</label>
+        <input id="creador-suelo-color" type="color" value={modoCreador.estiloSuelo.color} oninput={(e) => modoCreador.ponerEstiloDe("suelo", "color", valorDe(e))} />
+      </div>
+      <div class="fila">
+        <label for="creador-suelo-opacidad">Opacidad</label>
+        <input
+          id="creador-suelo-opacidad"
+          type="range"
+          min="0"
+          max="1"
+          step="0.05"
+          value={modoCreador.estiloSuelo.opacidad}
+          title={ayuda("Con transparencia se ve la imagen del mapa debajo. Los muros siempre son opacos")}
+          oninput={(e) => modoCreador.ponerEstiloDe("suelo", "opacidad", numeroDe(e))}
+        />
+        <span class="porcentaje">{Math.round(modoCreador.estiloSuelo.opacidad * 100)}%</span>
+      </div>
+      <div class="apartado-estilo">MUROS</div>
+      <div class="fila">
+        <label for="creador-muro-color">Color</label>
+        <input id="creador-muro-color" type="color" value={modoCreador.estiloMuro.color} oninput={(e) => modoCreador.ponerEstiloDe("muro", "color", valorDe(e))} />
+      </div>
+      <div class="fila">
+        <label for="creador-muro-grosor">Grosor</label>
+        <input
+          id="creador-muro-grosor"
+          type="number"
+          min="1"
+          max={MAX_GROSOR_MURO}
+          value={modoCreador.estiloMuro.grosor}
+          oninput={(e) => modoCreador.ponerEstiloDe("muro", "grosor", numeroDe(e))}
+        />
+        <span class="unidad">px</span>
+      </div>
+    {:else}
     {#if controles.ver.color}
       <div class="fila">
         <label for="creador-color">Color</label>
@@ -107,9 +145,11 @@
           oninput={(e) => modoCreador.previsualizar("radio", numeroDe(e))}
           onchange={(e) => modoCreador.cambiar("radio", numeroDe(e))}
         />
-        <span class="unidad">m</span>
+        <span class="unidad" title={ayuda("Una casilla es un metro")}>m</span>
       </div>
     {/if}
+    {/if}
+
     {#if sinControles && herramienta.id !== "seleccion"}
       <p class="pista">Esta herramienta no tiene parámetros.</p>
     {/if}
@@ -119,18 +159,6 @@
     {/if}
 
     <div class="apartado">MAPA</div>
-    <div class="fila" title={ayuda("Metros que mide una casilla: pasa a casillas la visión nocturna de las fichas y el radio de las luces")}>
-      <label for="creador-metros">m por casilla</label>
-      <input
-        id="creador-metros"
-        type="number"
-        min="0.1"
-        max="100"
-        step="0.1"
-        value={metros}
-        onchange={(e) => modoCreador.cambiarMetros(numeroDe(e))}
-      />
-    </div>
     <label
       class="casilla"
       title={ayuda("Lo que no es mazmorra se ve negro, como si no existiera. Dentro, el suelo con transparencia deja ver la imagen del mapa")}
@@ -159,7 +187,7 @@
     background: #18181b; border: 1px solid #27272a; border-radius: 6px; padding: 8px;
   }
   .nombre { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: #f4f4f5; }
-  .icono { width: 22px; text-align: center; font-size: 15px; }
+  .icono { width: 22px; display: inline-flex; justify-content: center; font-size: 15px; }
   .ayuda-herramienta { margin: 0; font-size: 11px; line-height: 1.35; color: #a1a1aa; }
   .resumen { display: flex; flex-wrap: wrap; gap: 4px; }
   .resumen span { background: #1e3a5f; border: 1px solid #38bdf8; border-radius: 10px; padding: 0 7px; font-size: 11px; color: #e0f2fe; }
@@ -171,6 +199,7 @@
   }
   .porcentaje { min-width: 36px; text-align: right; }
   .unidad, .varios-texto { color: #a1a1aa; }
+  .apartado-estilo { font-size: 10px; font-weight: bold; color: #71717a; margin-top: 2px; }
   .pista { margin: 0; font-size: 11px; color: #71717a; }
   /* Varios colores seleccionados: la muestra sale rayada, sin ningún color concreto */
   input[type="color"].varios { background: repeating-linear-gradient(45deg, #52525b 0 4px, #27272a 4px 8px); }

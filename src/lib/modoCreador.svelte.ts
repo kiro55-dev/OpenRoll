@@ -45,14 +45,25 @@ import {
 
 export type Herramienta = "seleccion" | "suelo" | "muros" | "puertas" | "oscuridad" | "luz" | "inicial";
 
+/** Botones de la barra que no son una herramienta (no se «eligen»: hacen algo al pulsarlos). Salen antes que las herramientas. */
+export const ACCIONES: { id: "deshacer"; nombre: string; ayuda: string; rutas: string[]; ejecutar: () => void }[] = [
+  {
+    id: "deshacer",
+    nombre: "Deshacer",
+    ayuda: "\nCtrl + Z",
+    rutas: ["M9 14 L4 9 L9 4", "M4 9 H14 A6 6 0 0 1 14 21 H9"],
+    ejecutar: () => void modoCreador.deshacer()
+  }
+];
+
 export const HERRAMIENTAS: { id: Herramienta; icono: string; nombre: string; ayuda: string }[] = [
-  { id: "seleccion", icono: "⬚", nombre: "Selección", ayuda: "Clic: elige un muro, una luz o una casilla (Ctrl suma). Arrastrar: recuadro. Supr borra lo elegido" },
-  { id: "suelo", icono: "▦", nombre: "Suelo", ayuda: "Izquierdo: pinta casillas de la mazmorra (los muros del contorno salen solos). Derecho: las quita. Ctrl + arrastrar: rectángulo" },
-  { id: "muros", icono: "▌", nombre: "Muros", ayuda: "Izquierdo: pone el muro del borde más cercano. Derecho: lo quita. Ctrl + arrastrar: el contorno (izq.) o quita todos los de dentro (der.)" },
-  { id: "puertas", icono: "🚪", nombre: "Puertas", ayuda: "Izquierdo: hace una puerta (varias seguidas son una sola). Derecho: la deja como muro. En modo normal, un clic la abre o la cierra" },
-  { id: "oscuridad", icono: "◐", nombre: "Oscuridad", ayuda: "Izquierdo: casillas oscuras (solo se ven con visión nocturna o con luz). Derecho: claras. Ctrl + arrastrar: rectángulo" },
-  { id: "luz", icono: "☀", nombre: "Luz", ayuda: "Izquierdo: pone una fuente de luz con el radio elegido. Derecho: la quita" },
-  { id: "inicial", icono: "👁", nombre: "Zona inicial", ayuda: "Izquierdo: casillas que los jugadores ven desde el principio. Derecho: las quita. Ctrl + arrastrar: rectángulo" }
+  { id: "seleccion", icono: "⬚", nombre: "Selección", ayuda: "\nClic izq: seleccionar el área.\nClic der: arrastrar lo seleccionado\nSuprimir: Borra lo seleccionado" },
+  { id: "suelo", icono: "▦", nombre: "Suelo", ayuda: "\nClic izq: Crear casillas pertenecientes a la mazmorra\nClic der: quita las áreas sobre las que pulses\nCtrl + clic izq-der: Se aplica en un área rectangular la acción\nShift + clic izq-der: Se aplica en una línea la acción" },
+  { id: "muros", icono: "▌", nombre: "Muros", ayuda: "\nClic izq: poner un muro\nClic der: quitar un muro\nCtrl + clic izq-der: Se aplica en un área rectangular la acción\nShift + clic izq-der: Se aplica en una línea la acción" },
+  { id: "puertas", icono: "🚪", nombre: "Puertas", ayuda: "\nClic izq: crea una puerta (varias seguidas son una sola)\nClic der: las borra o lo deja como un muro" },
+  { id: "oscuridad", icono: "◐", nombre: "Oscuridad", ayuda: "\nClic izq: Crea zonas oscuras, solo visible con luz o visión nocturna\nClic der: Quita una zona oscura\nCtrl + clic izq-der: Se aplica en un área rectangular la acción\nShift + clic izq-der: Se aplica en una línea la acción" },
+  { id: "luz", icono: "☀", nombre: "Luz", ayuda: "\nClic izq: Pone una fuente de luz (en zonas clara no hace nada)\nClic der: Quita una fuente de luz" },
+  { id: "inicial", icono: "⇥", nombre: "Zona inicial", ayuda: "\nClic Izq: Crea casillas que los jugadores ven desde el principio\nClick der: las quita\nCtrl + clic izq-der: Se aplica en un área rectangular la acción\nShift + clic izq-der: Se aplica en una línea la acción" }
 ];
 
 /** Herramientas que trabajan con casillas (pintar arrastrando). */
@@ -294,6 +305,11 @@ class ModoCreador {
     t.enviando = true;
     try {
       await partida.editarMazmorra(edicion);
+      // Una luz recién puesta queda elegida: el panel edita su radio (y la siguiente que se ponga la sustituye)
+      if (t.herramienta === "luz" && t.boton === 0) {
+        const c = [...t.casillas.values()][0] ?? ([t.desde.x, t.desde.y] as [number, number]);
+        if (this.herramienta === "luz") this.seleccion = { casillas: new Set(), bordes: new Set(), luces: new Set([claveCasilla(c[0], c[1])]) };
+      } else if (t.herramienta === "luz") this.vaciarSeleccion();
     } finally {
       if (this.#trazo === t) this.#trazo = null;
       this.version++;
@@ -384,7 +400,7 @@ class ModoCreador {
   // ------------------------------------------------------------------
 
   get conSeleccion(): boolean {
-    return this.herramienta === "seleccion" && haySeleccion(this.seleccion);
+    return (this.herramienta === "seleccion" && haySeleccion(this.seleccion)) || (this.herramienta === "luz" && this.seleccion.luces.size > 0);
   }
 
   get controles(): Controles {
@@ -396,8 +412,27 @@ class ModoCreador {
     }
     if (h === "suelo") return { ...this.estiloSuelo, grosor: null, radio: null, ver: { color: true, opacidad: true, grosor: false, radio: false } };
     if (h === "muros" || h === "puertas") return { ...this.estiloMuro, opacidad: null, radio: null, ver: { color: true, opacidad: false, grosor: true, radio: false } };
+    if (h === "luz" && this.seleccion.luces.size) return { color: null, opacidad: null, grosor: null, radio: estiloComun(this.mazmorra, this.seleccion).radio, ver: { color: false, opacidad: false, grosor: false, radio: true } };
     if (h === "luz") return { color: null, opacidad: null, grosor: null, radio: this.radioLuz, ver: { color: false, opacidad: false, grosor: false, radio: true } };
     return { color: null, opacidad: null, grosor: null, radio: null, ver: { color: false, opacidad: false, grosor: false, radio: false } };
+  }
+
+  /** Con Suelo el panel enseña a la vez el estilo del suelo y el de los muros (uno debajo del otro); con Muros, solo el de los muros. */
+  get dosEstilos(): boolean {
+    return !this.conSeleccion && this.herramienta === "suelo";
+  }
+
+  /** Cambia directamente el estilo del suelo o el de los muros que se pintarán a partir de ahora (control de `dosEstilos`). */
+  ponerEstiloDe(parte: "suelo" | "muro", campo: "color" | "opacidad" | "grosor", valor: string | number) {
+    if (campo === "color") {
+      if (parte === "suelo") this.estiloSuelo.color = String(valor);
+      else this.estiloMuro.color = String(valor);
+      return;
+    }
+    const n = Number(valor);
+    if (!Number.isFinite(n)) return;
+    if (campo === "opacidad") this.estiloSuelo.opacidad = Math.min(1, Math.max(0, n));
+    else if (Math.round(n) >= 1 && Math.round(n) <= 20) this.estiloMuro.grosor = Math.round(n);
   }
 
   /** Lo que pide un control con su valor ya comprobado, o `null` si el valor no vale. */
@@ -440,6 +475,8 @@ class ModoCreador {
     if (!this.conSeleccion) return this.#ponerEnHerramienta(cambio, campo === "color" ? String(valor) : undefined);
     const partes = partesSeleccion(this.guardada, this.seleccion);
     const vista = this.vistaPrevia;
+    // La siguiente luz que se ponga nace con el radio que se acaba de elegir
+    if (cambio.radio != null && this.herramienta === "luz") this.radioLuz = cambio.radio;
     if (partes.casillas.length || partes.bordes.length || partes.luces.length) await partida.editarMazmorra({ Estilo: { ...partes, cambio } });
     // Lo que llega de Rust sustituye a la vista previa (si mientras tanto no se ha empezado a arrastrar otra cosa)
     if (this.vistaPrevia === vista) this.vistaPrevia = null;
@@ -449,11 +486,6 @@ class ModoCreador {
   cambiarOpacidad = (opacidad: number) => this.cambiar("opacidad", opacidad);
   cambiarGrosor = (grosor: number) => this.cambiar("grosor", grosor);
   cambiarRadio = (radio: number) => this.cambiar("radio", radio);
-
-  async cambiarMetros(metros: number) {
-    if (!(metros >= 0.1 && metros <= 100)) return;
-    await partida.editarMazmorra({ MetrosCasilla: Math.round(metros * 100) / 100 });
-  }
 
   /** Que lo que no es mazmorra se vea negro (o vuelva a verse). */
   async cambiarOcultarFuera(ocultar: boolean) {
@@ -490,14 +522,6 @@ export function elementoEn(m: Mazmorra | null | undefined, r: RejillaTablero, p:
   if ((m?.luces ?? []).some((l) => l.x === c.x && l.y === c.y)) return { tipo: "luces", clave };
   if (densa(m?.suelo).has(clave)) return { tipo: "casillas", clave };
   return null;
-}
-
-/** La puerta cuyo borde está bajo un punto (cerca de su línea), para abrirla o cerrarla con un clic en el modo normal. */
-export function puertaEn(m: Mazmorra | null | undefined, r: RejillaTablero, p: Punto): Borde | null {
-  const b = bordeMasCercano(r, p.x, p.y);
-  if (!b || b.distancia > TOLERANCIA_BORDE) return null;
-  const k = claveBorde(b.borde);
-  return (m?.muros ?? []).some((w) => w.puerta != null && claveBorde(w.borde) === k) ? b.borde : null;
 }
 
 export const modoCreador = new ModoCreador();

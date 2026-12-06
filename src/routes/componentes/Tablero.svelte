@@ -20,7 +20,8 @@
   } from '$lib/fichasTablero';
   import { dibujarPing, dibujarRecorrido, pingVivo } from '$lib/marcasTablero';
   import { apuntarArea } from '$lib/apuntarArea.svelte';
-  import { modoCreador, puertaEn } from '$lib/modoCreador.svelte';
+  import { modoCreador } from '$lib/modoCreador.svelte';
+  import { puertaEn } from '$lib/mazmorra';
   import { dibujarMazmorra } from '$lib/dibujoMazmorra';
   import { vistaJugador, comoJugador } from '$lib/vistaJugador.svelte';
   import { dibujarZona } from '$lib/fichasTablero';
@@ -422,7 +423,7 @@
       derechoSobreFicha = null;
     }
     if (pulsacionIzquierda && e.button === 0) {
-      // Un clic en una puerta (el host, en el modo normal) la abre o la cierra; en otro sitio quita el foco
+      // Un clic en una puerta o en una casilla de al lado la abre o la cierra; en otro sitio quita el foco
       // (un jugador solo recibe las puertas que tiene a la vista; el host vuelve a comprobar que la ve con sus fichas)
       const puerta = partida.puedeAccionVisual ? puertaEn(mapa?.mazmorra, casillas, puntoDelMapa(e)) : null;
       if (puerta) void partida.alternarPuerta(puerta);

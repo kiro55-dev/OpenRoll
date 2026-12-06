@@ -4,7 +4,7 @@
 // valida y resuelve cada edición (los muros automáticos del contorno del suelo los pone Rust): aquí solo se construye la
 // petición y se dibuja.
 import type { Casilla } from "$lib/partida.svelte";
-import type { RejillaTablero } from "$lib/tablero";
+import { casillasOcupadas, type Lados, type RejillaTablero } from "$lib/tablero";
 
 /** Las casillas `x0..=x1` de la fila `y` con el valor `v`: `[y, x0, x1, v]`. */
 export type Tramo = [number, number, number, number];
@@ -30,12 +30,11 @@ export interface Muro {
 export interface Luz {
   x: number;
   y: number;
-  /** Metros. */
+  /** Metros (una casilla = un metro). */
   radio: number;
 }
 
 export interface Mazmorra {
-  metros_casilla: number;
   /** Valor = color RGBA empaquetado (`empaquetar`). */
   suelo?: Capa;
   oscuro?: Capa;
@@ -49,47 +48,54 @@ export interface Mazmorra {
   visible?: Capa;
   /** Solo en lo que recibe un jugador: el suelo por descubrir (se pinta negro). Vacío con `ocultar_fuera`. */
   niebla?: Capa;
+  /** Solo en lo que recibe un jugador: lo visible que toca algo que no se ve por estar A OSCURAS (no por un muro): a media luz. */
+  penumbra?: Capa;
+  /** Solo en lo que recibe un jugador: lo que se ve EN PARTE (el borde del cono que dejan las esquinas), `v` = % visto (1..99). */
+  parcial?: Capa;
 }
+
+/** Opacidad de cada velo de la niebla de un jugador (`dibujoMazmorra` los pinta con ella). */
+export const OPACIDAD_VELO = { explorado: 0.35, oscuro: 0.65, penumbra: 0.5 } as const;
 
 /**
  * Los velos de la niebla de un jugador (mazmorra tal como la recibe, `vista_mazmorra`). Puro, para el dibujo; cada casilla lleva
  * como mucho UN velo (antes lo explorado y oscuro llevaba dos y quedaba casi negro):
  * - `atenuado`: el suelo explorado que no se ve ahora (sea claro u oscuro): velo suave, se recuerda.
  * - `oscuro`: lo oscuro que no se ve ahora y no es suelo explorado (fuera de la mazmorra, en general): velo fuerte.
- * - `penumbra`: las casillas VISIBLES que tocan (por un lado, sin muro ni puerta cerrada entre medias) una casilla a oscuras
- *   que no se recuerda (oscura sin explorar, niebla, o el negro de «negro fuera»): a media luz, para que el borde de lo que se ve
- *   no sea un corte seco.
+ * - `penumbra`: la que calcula Rust (`vista_mazmorra`): lo visible que toca una casilla que la ficha tendría a la vista pero no
+ *   ve por estar A OSCURAS (y que no se recuerda): a media luz, para que el borde de la oscuridad no sea un corte seco. El borde
+ *   que corta un muro (una sala vista por un pasillo estrecho) no la lleva; por eso no se puede deducir aquí de la niebla.
+ * - `parcial`: las casillas que se ven EN PARTE (fracción `f`, de Rust): `v` = opacidad del velo en %, `min(1 − f, el velo que
+ *   tendría sin verse)` («sin verse» = suelo explorado 0,35, suelo sin explorar 1, oscuro que no es suelo 0,65, lo demás 0), y
+ *   si además lleva media luz, el mayor de los dos. Así su claridad es la parte que se ve, y una casilla ya recordada nunca queda
+ *   más oscura que sus vecinas recordadas. Esas casillas no llevan ninguno de los otros velos.
  */
-export function velosDeNiebla(m: Mazmorra): { atenuado: Capa; oscuro: Capa; penumbra: Capa } {
+export function velosDeNiebla(m: Mazmorra): { atenuado: Capa; oscuro: Capa; penumbra: Capa; parcial: Capa } {
   const visible = densa(m.visible);
   const explorado = densa(m.explorado);
   const suelo = densa(m.suelo);
   const oscuro = densa(m.oscuro);
-  const niebla = densa(m.niebla);
   const atenuado = new Map<string, number>();
   for (const [k] of suelo) if (explorado.has(k) && !visible.has(k)) atenuado.set(k, 1);
   const aOscuras = new Map<string, number>();
   for (const [k] of oscuro) if (!visible.has(k) && !atenuado.has(k)) aOscuras.set(k, 1);
 
-  // Bordes que tapan: muros y puertas cerradas (`puerta: true` = abierta)
-  const tapan = new Set((m.muros ?? []).filter((w) => w.puerta !== true).map((w) => claveBorde(w.borde)));
-  const sinVer = (x: number, y: number) => {
-    const k = claveCasilla(x, y);
-    if (visible.has(k)) return false;
-    return aOscuras.has(k) || niebla.has(k) || (!!m.ocultar_fuera && !suelo.has(k));
-  };
   const penumbra = new Map<string, number>();
-  for (const [k] of visible) {
-    const [x, y] = k.split(",").map(Number);
-    const vecinos: [number, number, Borde][] = [
-      [x - 1, y, { x, y, vertical: true }],
-      [x + 1, y, { x: x + 1, y, vertical: true }],
-      [x, y - 1, { x, y, vertical: false }],
-      [x, y + 1, { x, y: y + 1, vertical: false }]
-    ];
-    if (vecinos.some(([vx, vy, b]) => vx >= 0 && vy >= 0 && !tapan.has(claveBorde(b)) && sinVer(vx, vy))) penumbra.set(k, 1);
+  for (const [k] of densa(m.penumbra)) if (visible.has(k)) penumbra.set(k, 1);
+
+  const parcial = new Map<string, number>();
+  for (const [k, pct] of densa(m.parcial)) {
+    const visto = Math.min(1, Math.max(0, pct / 100));
+    const sinVerse = suelo.has(k) ? (explorado.has(k) ? OPACIDAD_VELO.explorado : 1) : oscuro.has(k) ? OPACIDAD_VELO.oscuro : 0;
+    let velo = Math.min(1 - visto, sinVerse);
+    if (penumbra.has(k)) velo = Math.max(velo, OPACIDAD_VELO.penumbra);
+    atenuado.delete(k);
+    aOscuras.delete(k);
+    penumbra.delete(k);
+    const v = Math.round(velo * 100);
+    if (v > 0) parcial.set(k, v);
   }
-  return { atenuado: capaDeDensa(atenuado), oscuro: capaDeDensa(aOscuras), penumbra: capaDeDensa(penumbra) };
+  return { atenuado: capaDeDensa(atenuado), oscuro: capaDeDensa(aOscuras), penumbra: capaDeDensa(penumbra), parcial: capaDeDensa(parcial) };
 }
 
 export interface EstiloMuro {
@@ -114,13 +120,9 @@ export type EdicionMazmorra =
   | { Luces: { casillas: Casilla[]; radio: number | null } }
   | { Estilo: { casillas: Capa; bordes: Borde[]; luces: Casilla[]; cambio: CambioEstilo } }
   | { Borrar: { casillas: Capa; bordes: Borde[]; luces: Casilla[]; muro: EstiloMuro } }
-  | { MetrosCasilla: number }
   | { OcultarFuera: boolean }
   | "OlvidarExplorado";
 
-export const METROS_CASILLA_DEFECTO = 1.5;
-export const MIN_METROS_CASILLA = 0.1;
-export const MAX_METROS_CASILLA = 100;
 export const MAX_GROSOR_MURO = 20;
 export const MAX_RADIO_LUZ = 1000;
 /** Lo que tiene que estar el puntero de un borde (en casillas) para que cuente al arrastrar o al seleccionar. */
@@ -292,6 +294,85 @@ export function casillasDe(a: Casilla, b: Casilla): [number, number][] {
 /** Los dos extremos de un borde, en coordenadas de casilla (líneas de la rejilla). */
 export function extremosBorde(b: Borde): [number, number, number, number] {
   return b.vertical ? [b.x, b.y, b.x, b.y + 1] : [b.x, b.y, b.x + 1, b.y];
+}
+
+/**
+ * Con «negro fuera», un JUGADOR solo pone sus fichas en lo descubierto: todo el cuerpo sobre el suelo que ha recibido (con «negro
+ * fuera» Rust solo le manda el suelo explorado, de la zona inicial o visible ahora). Es lo mismo que comprueba el host
+ * (`vision::en_lo_descubierto`); aquí sirve para no intentarlo (la ficha saltaría allí y volvería).
+ */
+export function enLoDescubierto(m: Mazmorra | null | undefined, centro: Casilla, lados: Lados): boolean {
+  if (!m?.ocultar_fuera) return true;
+  // Como `vision::en_lo_descubierto`: suelo explorado (con la zona inicial) o visible ahora. No basta con el suelo recibido:
+  // también trae el de las casillas que solo se ven en parte (`parcial`), que no cuentan.
+  const suelo = densa(m.suelo);
+  const explorado = densa(m.explorado);
+  const visible = densa(m.visible);
+  return casillasOcupadas(centro, lados).every((c) => {
+    const k = claveCasilla(c.x, c.y);
+    return suelo.has(k) && (explorado.has(k) || visible.has(k));
+  });
+}
+
+/** Una puerta entera para dibujarla: bordes de puerta seguidos en la misma línea y en el mismo estado (como `grupo_puerta` en Rust). */
+export interface TramoPuerta {
+  vertical: boolean;
+  /** La línea de la rejilla: x de un borde vertical, y de uno horizontal. */
+  linea: number;
+  /** Las casillas que cubre a lo largo de la línea: `desde..=hasta`. */
+  desde: number;
+  hasta: number;
+  abierta: boolean;
+  /** El mayor grosor de sus bordes. */
+  grosor: number;
+}
+
+export function tramosDePuertas(muros: readonly Muro[] | undefined): TramoPuerta[] {
+  const puertas = (muros ?? [])
+    .filter((w) => w.puerta != null)
+    .map((w) => ({
+      vertical: w.borde.vertical,
+      linea: w.borde.vertical ? w.borde.x : w.borde.y,
+      pos: w.borde.vertical ? w.borde.y : w.borde.x,
+      abierta: w.puerta === true,
+      grosor: w.grosor
+    }))
+    .sort((a, b) => Number(a.vertical) - Number(b.vertical) || a.linea - b.linea || a.pos - b.pos);
+  const tramos: TramoPuerta[] = [];
+  for (const p of puertas) {
+    const t = tramos[tramos.length - 1];
+    if (t && t.vertical === p.vertical && t.linea === p.linea && t.hasta + 1 === p.pos && t.abierta === p.abierta) {
+      t.hasta = p.pos;
+      t.grosor = Math.max(t.grosor, p.grosor);
+    } else {
+      tramos.push({ vertical: p.vertical, linea: p.linea, desde: p.pos, hasta: p.pos, abierta: p.abierta, grosor: p.grosor });
+    }
+  }
+  return tramos;
+}
+
+/**
+ * La puerta que abre o cierra un clic en el modo normal: la de la línea bajo el punto (cerca de ella) o, si no, una de los
+ * lados de la casilla pulsada (la más cercana al punto): basta con pulsar la casilla de al lado. `p` en px del mapa.
+ */
+export function puertaEn(m: Mazmorra | null | undefined, r: RejillaTablero, p: { x: number; y: number }): Borde | null {
+  const puertas = new Set((m?.muros ?? []).filter((w) => w.puerta != null).map((w) => claveBorde(w.borde)));
+  if (puertas.size === 0) return null;
+  const cerca = bordeMasCercano(r, p.x, p.y);
+  if (cerca && cerca.distancia <= TOLERANCIA_BORDE && puertas.has(claveBorde(cerca.borde))) return cerca.borde;
+  if (!(p.x >= 0 && p.y >= 0 && p.x < r.ancho && p.y < r.alto)) return null;
+  const fx = p.x / r.anchoCasilla;
+  const fy = p.y / r.altoCasilla;
+  const x = Math.floor(fx);
+  const y = Math.floor(fy);
+  const lados: [Borde, number][] = [
+    [{ x, y, vertical: false }, fy - y],
+    [{ x, y: y + 1, vertical: false }, y + 1 - fy],
+    [{ x, y, vertical: true }, fx - x],
+    [{ x: x + 1, y, vertical: true }, x + 1 - fx]
+  ];
+  const suyas = lados.filter(([b]) => puertas.has(claveBorde(b))).sort((a, b) => a[1] - b[1]);
+  return suyas[0]?.[0] ?? null;
 }
 
 // ---------------------------------------------------------------------------

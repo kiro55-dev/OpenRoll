@@ -2,6 +2,10 @@
 // sola edición a Rust, con el backend falso).
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  enLoDescubierto,
+  puertaEn,
+  tramosDePuertas,
+  type Muro,
   bordeMasCercano,
   lineaRectaBordes,
   lineaRectaCasillas,
@@ -99,7 +103,6 @@ describe("bordes", () => {
 
 describe("estilo común de lo seleccionado (como en Word)", () => {
   const m: Mazmorra = {
-    metros_casilla: 1.5,
     suelo: [[0, 0, 1, empaquetar([255, 0, 0, 255])], [1, 0, 0, empaquetar([0, 0, 255, 128])]],
     muros: [
       { borde: { x: 0, y: 0, vertical: false }, color: [255, 0, 0, 255], grosor: 4 },
@@ -226,7 +229,7 @@ describe("modo creador", () => {
     const { partida, modoCreador } = await cargar();
     partida.mapaActual = {
       id: 3, id_zona: 1, ancho: 500, alto: 400, rejilla: 50,
-      mazmorra: { metros_casilla: 1.5, suelo: [[0, 0, 0, empaquetar([1, 2, 3, 255])], [0, 1, 1, empaquetar([9, 9, 9, 255])]] }
+      mazmorra: { suelo: [[0, 0, 0, empaquetar([1, 2, 3, 255])], [0, 1, 1, empaquetar([9, 9, 9, 255])]] }
     } as never;
     modoCreador.elegir("seleccion");
     modoCreador.presionar({ x: 2, y: 2 }, r, 0, false);
@@ -240,7 +243,7 @@ describe("modo creador", () => {
 
   it("arrastrar la opacidad se ve al momento sin mandar nada; al soltarla se manda y la selección se queda", async () => {
     const { partida, modoCreador } = await cargar();
-    const mazmorra = { metros_casilla: 1.5, suelo: [[0, 0, 1, empaquetar([1, 2, 3, 255])]] };
+    const mazmorra = { suelo: [[0, 0, 1, empaquetar([1, 2, 3, 255])]] };
     partida.mapaActual = { id: 3, id_zona: 1, ancho: 500, alto: 400, rejilla: 50, mazmorra } as never;
     modoCreador.elegir("seleccion");
     modoCreador.presionar({ x: 2, y: 2 }, r, 0, false);
@@ -279,5 +282,48 @@ describe("modo creador", () => {
     const { modoCreador } = await cargar();
     await modoCreador.cambiarOcultarFuera(true);
     expect(ediciones()[0]).toMatchObject({ idMapa: 3, edicion: { OcultarFuera: true } });
+  });
+});
+
+describe("puertas y lo descubierto", () => {
+  // 10×8 casillas de 50 px
+  const r = rejillaDe(500, 400, 50);
+  const pared = (x: number, y: number, puerta?: boolean): Muro => ({ borde: { x, y, vertical: true }, color: [0, 0, 0, 255], grosor: 4, puerta: puerta ?? null });
+
+  it("los bordes de puerta seguidos en la misma línea y en el mismo estado son una sola puerta", () => {
+    const muros = [pared(5, 0), pared(5, 2, false), pared(5, 3, false), pared(5, 4, true), pared(7, 3, false)];
+    expect(tramosDePuertas(muros)).toEqual([
+      { vertical: true, linea: 5, desde: 2, hasta: 3, abierta: false, grosor: 4 },
+      { vertical: true, linea: 5, desde: 4, hasta: 4, abierta: true, grosor: 4 },
+      { vertical: true, linea: 7, desde: 3, hasta: 3, abierta: false, grosor: 4 }
+    ]);
+  });
+
+  it("un clic en la línea o en una casilla de al lado elige la puerta; en otra casilla, ninguna", () => {
+    const m: Mazmorra = { muros: [pared(5, 2, false)] };
+    const puerta = { x: 5, y: 2, vertical: true };
+    expect(puertaEn(m, r, { x: 251, y: 125 })).toEqual(puerta);
+    expect(puertaEn(m, r, { x: 210, y: 110 })).toEqual(puerta);
+    expect(puertaEn(m, r, { x: 290, y: 140 })).toEqual(puerta);
+    expect(puertaEn(m, r, { x: 160, y: 125 })).toBeNull();
+    expect(puertaEn({ muros: [pared(5, 2)] }, r, { x: 251, y: 125 })).toBeNull();
+  });
+
+  it("con «negro fuera», un jugador solo pone fichas sobre el suelo descubierto (explorado o visible)", () => {
+    // Fila 0 explorada, fila 1 visible ahora; (3,0) solo se ve en parte: llega su suelo pero no cuenta
+    const m: Mazmorra = {
+      suelo: [[0, 0, 3, 1], [1, 0, 2, 1]],
+      explorado: [[0, 0, 2, 1]],
+      visible: [[1, 0, 2, 1]],
+      parcial: [[0, 3, 3, 40]],
+      ocultar_fuera: true
+    };
+    expect(enLoDescubierto(m, { x: 3, y: 0 }, [1, 1])).toBe(false);
+    expect(enLoDescubierto(m, { x: 1, y: 0 }, [1, 1])).toBe(true);
+    expect(enLoDescubierto(m, { x: 0, y: 0 }, [2, 2])).toBe(true);
+    expect(enLoDescubierto(m, { x: 2, y: 1 }, [2, 2])).toBe(false);
+    expect(enLoDescubierto(m, { x: 5, y: 5 }, [1, 1])).toBe(false);
+    expect(enLoDescubierto({ ...m, ocultar_fuera: false }, { x: 5, y: 5 }, [1, 1])).toBe(true);
+    expect(enLoDescubierto(null, { x: 5, y: 5 }, [1, 1])).toBe(true);
   });
 });

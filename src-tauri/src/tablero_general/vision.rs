@@ -4,7 +4,7 @@
 //
 //  * OBSERVADORES: las instancias puestas en el mapa, no ocultas, de fichas con algún dueño jugador. La visión es COMÚN:
 //    lo que ve una ficha de un jugador lo ven todos los jugadores. Las fichas del host no ven nada.
-//  * Claro = se ve hasta un muro; oscuro = solo dentro de la visión nocturna de la ficha (metros / `metros_casilla`) o si
+//  * Claro = se ve hasta un muro; oscuro = solo dentro de la visión nocturna de la ficha (en metros = casillas) o si
 //    lo ilumina una luz (que también la tapan los muros). Una puerta cerrada tapa; abierta, no.
 //  * La línea de visión es un POLÍGONO: desde el punto de vista se lanzan rayos a cada esquina de los muros (y un poco a
 //    cada lado), cada rayo avanza casilla a casilla por la rejilla hasta cruzar un borde con muro, y los puntos donde
@@ -45,6 +45,12 @@ pub struct VisionMapa {
     pub suelo: HashSet<Celda>,
     /// Las casillas oscuras que ninguna luz ilumina.
     pub apagadas: HashSet<Celda>,
+    /// Las casillas que alguna ficha tendría en su línea de visión pero no ve por estar A OSCURAS (fuera de su visión
+    /// nocturna y sin luz). Para la media luz del borde de lo que se ve (`vista_mazmorra`): el borde que corta un muro no la lleva.
+    pub en_sombra: HashSet<Celda>,
+    /// Las casillas que se ven EN PARTE (el borde del cono que dejan las esquinas), con el porcentaje visto (1..=99). Solo para
+    /// el dibujo (`vista_mazmorra` → `Mazmorra.parcial`); lo que cuenta para el juego es `visibles` (el centro).
+    pub parcial: HashMap<Celda, u8>,
 }
 
 impl VisionMapa {
@@ -74,7 +80,6 @@ pub fn cuerpo_de(inst: &Instancia, r: Rejilla) -> Vec<Celda> {
 /// Las fichas de jugador que miran en ese mapa.
 pub fn observadores(mapa: &Mapa, instancias: &[Instancia]) -> Vec<Observador> {
     let r = Rejilla::de(mapa);
-    let metros = mapa.mazmorra.as_ref().map_or(mazmorra::METROS_CASILLA_DEFECTO, |m| m.metros_casilla).max(0.01);
     instancias
         .iter()
         .filter(|i| i.id_mapa == Some(mapa.id) && !i.oculto && !i.base.propietarios.is_empty())
@@ -89,7 +94,7 @@ pub fn observadores(mapa: &Mapa, instancias: &[Instancia]) -> Vec<Observador> {
             Some(Observador {
                 x: f64::from(x0) + f64::from(ancho) / 2.0,
                 y: f64::from(y0) + f64::from(alto) / 2.0,
-                radio: f64::from(i.base.vision) / f64::from(metros),
+                radio: f64::from(i.base.vision),
                 cuerpo,
                 jugadores: i.base.propietarios.clone(),
             })
@@ -246,41 +251,102 @@ fn dentro_del_radio(ox: f64, oy: f64, (x, y): Celda, radio: f64) -> bool {
 /// Las casillas oscuras que no ilumina ninguna luz.
 fn apagadas(r: Rejilla, m: &Mazmorra, tapa: &HashSet<Borde>) -> HashSet<Celda> {
     let mut oscuras: HashSet<Celda> = mazmorra::casillas_de(&m.oscuro).filter(|&(x, y)| x < r.columnas && y < r.filas).collect();
-    let metros = f64::from(m.metros_casilla.max(0.01));
     for l in &m.luces {
         if oscuras.is_empty() {
             break;
         }
         let (ox, oy) = (f64::from(l.x) + 0.5, f64::from(l.y) + 0.5);
-        let radio = f64::from(l.radio) / metros;
+        let radio = f64::from(l.radio);
         let pol = poligono(r, tapa, ox, oy);
         oscuras.retain(|&c| !(dentro_del_radio(ox, oy, c, radio) && pol.contiene(f64::from(c.0) + 0.5, f64::from(c.1) + 0.5)));
     }
     oscuras
 }
 
-/// Las casillas que ven esos observadores: su cuerpo, y las que caen en su polígono y están iluminadas o a su alcance nocturno.
-fn ven(r: Rejilla, tapa: &HashSet<Borde>, apagadas: &HashSet<Celda>, observadores: &[Observador]) -> HashSet<Celda> {
-    let mut visibles = HashSet::new();
+/// Lo que ven unos observadores.
+#[derive(Default)]
+struct Vistas {
+    /// Las casillas cuyo CENTRO ven (y su cuerpo): lo que cuenta para el juego.
+    visibles: HashSet<Celda>,
+    /// Las que verían si no estuvieran a oscuras (el centro en su polígono, pero apagadas y fuera de su visión nocturna).
+    en_sombra: HashSet<Celda>,
+    /// Las que ven EN PARTE (el borde del cono que dejan las esquinas): porcentaje 1..=99, el mayor entre observadores. Solo
+    /// para el dibujo; la que alguien ve entera no está.
+    parcial: HashMap<Celda, u8>,
+}
+
+/// Lado de la rejilla de muestras con que se mide la parte vista de una casilla del borde del polígono (4 × 4 = 16 puntos).
+const MUESTRAS: u16 = 4;
+
+/// Las casillas que ven esos observadores (su cuerpo, y las que caen en su polígono y están iluminadas o a su alcance
+/// nocturno), las que verían si no estuvieran a oscuras y la parte que ven de las del borde del cono.
+///
+/// La parte vista: se mira el polígono en las cuatro esquinas y el centro de cada casilla; si todo está dentro, se ve entera,
+/// y si todo fuera, nada. Solo las mezcladas (el borde del polígono) se muestrean con 16 puntos.
+fn ven(r: Rejilla, tapa: &HashSet<Borde>, apagadas: &HashSet<Celda>, observadores: &[Observador]) -> Vistas {
+    let mut v = Vistas::default();
+    let mut enteras: HashSet<Celda> = HashSet::new();
+    let ancho_v = usize::from(r.columnas) + 1;
     for o in observadores {
-        visibles.extend(o.cuerpo.iter().copied());
+        v.visibles.extend(o.cuerpo.iter().copied());
+        enteras.extend(o.cuerpo.iter().copied());
         let pol = poligono(r, tapa, o.x + 1e-7, o.y + 1.3e-7);
+        // El polígono en cada vértice de la rejilla (lo comparten las cuatro casillas que lo tocan)
+        let mut vertices = vec![false; ancho_v * (usize::from(r.filas) + 1)];
+        for y in 0..=r.filas {
+            for x in 0..=r.columnas {
+                vertices[usize::from(y) * ancho_v + usize::from(x)] = pol.contiene(f64::from(x), f64::from(y));
+            }
+        }
+        let vertice = |x: u16, y: u16| vertices[usize::from(y) * ancho_v + usize::from(x)];
         for y in 0..r.filas {
             for x in 0..r.columnas {
                 let c = (x, y);
-                if visibles.contains(&c) {
+                if enteras.contains(&c) {
+                    continue;
+                }
+                let centro = pol.contiene(f64::from(x) + 0.5, f64::from(y) + 0.5);
+                let esquinas = [vertice(x, y), vertice(x + 1, y), vertice(x, y + 1), vertice(x + 1, y + 1)];
+                if !centro && !esquinas.contains(&true) {
                     continue;
                 }
                 if apagadas.contains(&c) && !dentro_del_radio(o.x, o.y, c, o.radio) {
+                    if centro {
+                        v.en_sombra.insert(c);
+                    }
                     continue;
                 }
-                if pol.contiene(f64::from(x) + 0.5, f64::from(y) + 0.5) {
-                    visibles.insert(c);
+                let vistas = if centro && !esquinas.contains(&false) {
+                    MUESTRAS * MUESTRAS
+                } else {
+                    let mut k = 0;
+                    for j in 0..MUESTRAS {
+                        for i in 0..MUESTRAS {
+                            let px = f64::from(x) + (f64::from(i) + 0.5) / f64::from(MUESTRAS);
+                            let py = f64::from(y) + (f64::from(j) + 0.5) / f64::from(MUESTRAS);
+                            if pol.contiene(px, py) {
+                                k += 1;
+                            }
+                        }
+                    }
+                    k
+                };
+                if centro {
+                    v.visibles.insert(c);
+                }
+                if vistas == MUESTRAS * MUESTRAS {
+                    enteras.insert(c);
+                } else if vistas > 0 {
+                    let pct = ((u32::from(vistas) * 100 + u32::from(MUESTRAS * MUESTRAS) / 2) / u32::from(MUESTRAS * MUESTRAS)).clamp(1, 99) as u8;
+                    let e = v.parcial.entry(c).or_insert(0);
+                    *e = (*e).max(pct);
                 }
             }
         }
     }
-    visibles
+    v.en_sombra.retain(|c| !v.visibles.contains(c));
+    v.parcial.retain(|c, _| !enteras.contains(c));
+    v
 }
 
 /// La visión de un mapa con mazmorra (`None` sin mazmorra: ahí todo se ve como siempre).
@@ -289,9 +355,9 @@ pub fn calcular(mapa: &Mapa, instancias: &[Instancia]) -> Option<VisionMapa> {
     let r = Rejilla::de(mapa);
     let tapa = bloqueos(m);
     let apagadas = apagadas(r, m, &tapa);
-    let visibles = ven(r, &tapa, &apagadas, &observadores(mapa, instancias));
+    let Vistas { visibles, en_sombra, parcial } = ven(r, &tapa, &apagadas, &observadores(mapa, instancias));
     let suelo = mazmorra::casillas_de(&m.suelo).collect();
-    Some(VisionMapa { rejilla: Some(r), visibles, suelo, apagadas })
+    Some(VisionMapa { rejilla: Some(r), visibles, suelo, apagadas, en_sombra, parcial })
 }
 
 /// ¿Ve `jugador` directamente esa puerta con SUS fichas (algún lado del borde)?
@@ -307,7 +373,7 @@ pub fn ve_puerta(mapa: &Mapa, instancias: &[Instancia], jugador: IdJugador, bord
     for b in mazmorra::grupo_puerta(m, borde) {
         tapa.remove(&b);
     }
-    let visibles = ven(r, &tapa, &apagadas(r, m, &tapa), &suyos);
+    let visibles = ven(r, &tapa, &apagadas(r, m, &tapa), &suyos).visibles;
     mazmorra::lados_de_borde(r, borde).into_iter().flatten().any(|c| visibles.contains(&c))
 }
 
@@ -316,6 +382,80 @@ pub fn ve_puerta(mapa: &Mapa, instancias: &[Instancia], jugador: IdJugador, bord
 // ------------------------------------------------------------------
 
 /// ¿Puede este delta cambiar lo que ven los jugadores? (Lo que solo descubre casillas, no.)
+/// Con «negro fuera» un JUGADOR solo pone sus fichas en lo descubierto: todo su cuerpo en suelo explorado, de la zona inicial o
+/// visible ahora. Sin «negro fuera», sin mazmorra o sin casilla (fuera del tablero), vale cualquier sitio.
+pub fn en_lo_descubierto(est: &EstadoPartida, inst: &Instancia) -> bool {
+    let (Some(id_mapa), Coordenada::Casilla(_)) = (inst.id_mapa, inst.coordenadas) else { return true };
+    let Some(mapa) = est.mapas.iter().find(|m| m.id == id_mapa) else { return true };
+    let Some(m) = mapa.mazmorra.as_ref().filter(|m| m.ocultar_fuera) else { return true };
+    let v = de_mapa(est, mapa);
+    let (suelo, explorado, inicial) = (densa(&m.suelo), densa(&m.explorado), densa(&m.inicial));
+    let cuerpo = cuerpo_de(inst, Rejilla::de(mapa));
+    !cuerpo.is_empty()
+        && cuerpo.iter().all(|&(x, y)| {
+            let k = (y, x);
+            suelo.contains_key(&k)
+                && (explorado.contains_key(&k) || inicial.contains_key(&k) || v.as_ref().is_some_and(|v| v.visibles.contains(&(x, y))))
+        })
+}
+
+/// Dónde está una instancia (para saber si se ha MOVIDO con un delta): mapa, casilla y lados del cuerpo (girar una ficha
+/// cuadrada no la mueve).
+pub type Sitio = (Option<u16>, Coordenada, (u16, u16));
+
+fn sitio(i: &Instancia) -> Sitio {
+    (i.id_mapa, i.coordenadas, lados_instancia(i))
+}
+
+pub fn sitio_de(est: &EstadoPartida, id_instancia: u16) -> Option<Sitio> {
+    est.instancias_activas.iter().find(|i| i.id_instancia == id_instancia).map(sitio)
+}
+
+/// La instancia que un delta puede poner en otro sitio (la que llega o la que cambia).
+pub fn instancia_que_cambia(delta: &DeltaPartida) -> Option<u16> {
+    match delta {
+        DeltaPartida::InstanciaCreada(i) | DeltaPartida::InstanciaModificada(i) => Some(i.id_instancia),
+        _ => None,
+    }
+}
+
+/// Las puertas CERRADAS que abre una instancia al ponerse a su lado: si tras el delta está en otro sitio que `antes` (llega,
+/// cambia de casilla o de mapa, o gira y ocupa otras casillas), está puesta, no oculta, y un lado de su cuerpo es una puerta cerrada, esa puerta (entera)
+/// se abre. Cualquier ficha, del host o de un jugador. Cada grupo una vez: `(mapa, bordes)`.
+pub fn puertas_que_abre(est: &EstadoPartida, id_instancia: u16, antes: Option<Sitio>) -> Vec<(u16, Vec<Borde>)> {
+    let Some(inst) = est.instancias_activas.iter().find(|i| i.id_instancia == id_instancia) else { return vec![] };
+    if inst.oculto || antes == Some(sitio(inst)) {
+        return vec![];
+    }
+    let (Some(id_mapa), Coordenada::Casilla(c)) = (inst.id_mapa, inst.coordenadas) else { return vec![] };
+    let Some(m) = est.mapas.iter().find(|m| m.id == id_mapa).and_then(|m| m.mazmorra.as_ref()) else { return vec![] };
+    let cerradas: HashSet<Borde> = m.muros.iter().filter(|w| w.puerta == Some(false)).map(|w| w.borde).collect();
+    if cerradas.is_empty() {
+        return vec![];
+    }
+    let (x0, y0, x1, y1) = rectangulo(c, lados_instancia(inst));
+    let a_u16 = |v: i32| u16::try_from(v).ok();
+    let mut lados = vec![];
+    for x in x0..=x1 {
+        lados.extend(a_u16(x).zip(a_u16(y0)).map(|(x, y)| Borde { x, y, vertical: false }));
+        lados.extend(a_u16(x).zip(a_u16(y1 + 1)).map(|(x, y)| Borde { x, y, vertical: false }));
+    }
+    for y in y0..=y1 {
+        lados.extend(a_u16(x0).zip(a_u16(y)).map(|(x, y)| Borde { x, y, vertical: true }));
+        lados.extend(a_u16(x1 + 1).zip(a_u16(y)).map(|(x, y)| Borde { x, y, vertical: true }));
+    }
+    let mut vistos: HashSet<Borde> = HashSet::new();
+    let mut grupos = vec![];
+    for b in lados {
+        if cerradas.contains(&b) && !vistos.contains(&b) {
+            let grupo = mazmorra::grupo_puerta(m, b);
+            vistos.extend(grupo.iter().copied());
+            grupos.push((id_mapa, grupo));
+        }
+    }
+    grupos
+}
+
 pub fn afecta(delta: &DeltaPartida) -> bool {
     use DeltaPartida as D;
     match delta {
@@ -399,7 +539,8 @@ fn capa_de(celdas: impl Iterator<Item = Celda>) -> mazmorra::Capa {
 /// La mazmorra tal como la recibe un jugador: el suelo descubierto (explorado, zona inicial o visible ahora), los muros que
 /// tocan una casilla vista (explorada, zona inicial o visible ahora; así de una sala sin ver no sale ni el borde), la oscuridad
 /// de lo que no es suelo y del suelo descubierto, qué se ve ahora (`visible`) y el suelo por
-/// descubrir (`niebla`, que se pinta negro; no sale con `ocultar_fuera`). Nunca las luces ni la zona inicial como tal.
+/// descubrir (`niebla`, que se pinta negro; no sale con `ocultar_fuera`) lo visible a media luz (`penumbra`) y lo que se ve en parte (`parcial`, con su porcentaje; su suelo y sus muros también
+/// se mandan). Nunca las luces ni la zona inicial como tal.
 pub fn vista_mazmorra(m: &Mazmorra, v: &VisionMapa) -> Mazmorra {
     let r = v.rejilla.unwrap_or(Rejilla { columnas: 0, filas: 0 });
     let suelo = densa(&m.suelo);
@@ -407,6 +548,7 @@ pub fn vista_mazmorra(m: &Mazmorra, v: &VisionMapa) -> Mazmorra {
     let visto: BTreeSet<Celda> = mazmorra::casillas_de(&m.explorado)
         .chain(mazmorra::casillas_de(&m.inicial))
         .chain(v.visibles.iter().copied())
+        .chain(v.parcial.keys().copied())
         .collect();
     let descubierto: BTreeSet<Celda> = visto.iter().copied().filter(|&(x, y)| suelo.contains_key(&(y, x))).collect();
     let se_ve = |c: Celda| !suelo.contains_key(&(c.1, c.0)) || descubierto.contains(&c);
@@ -427,13 +569,30 @@ pub fn vista_mazmorra(m: &Mazmorra, v: &VisionMapa) -> Mazmorra {
     );
     let mut visibles: Vec<Celda> = v.visibles.iter().copied().collect();
     visibles.sort_unstable_by_key(|&(x, y)| (y, x));
+    // Media luz: lo visible que toca, sin muro ni puerta cerrada en medio, una casilla que no se ve por estar a oscuras y que no
+    // se recuerda (el suelo explorado ya va atenuado). El borde que corta un muro (una sala vista por un pasillo estrecho) no.
+    let tapa = bloqueos(m);
+    let mut penumbra: Vec<Celda> = v
+        .visibles
+        .iter()
+        .copied()
+        .filter(|&c| {
+            let [arriba, abajo, izq, der] = bordes_de_celda(c);
+            let (x, y) = (i32::from(c.0), i32::from(c.1));
+            [(x, y - 1, arriba), (x, y + 1, abajo), (x - 1, y, izq), (x + 1, y, der)].into_iter().any(|(vx, vy, b)| {
+                let (Ok(vx), Ok(vy)) = (u16::try_from(vx), u16::try_from(vy)) else { return false };
+                !tapa.contains(&b) && v.en_sombra.contains(&(vx, vy)) && !(suelo.contains_key(&(vy, vx)) && visto.contains(&(vx, vy)))
+            })
+        })
+        .collect();
+    penumbra.sort_unstable_by_key(|&(x, y)| (y, x));
+    let parcial: CapaDensa = v.parcial.iter().map(|(&(x, y), &p)| ((y, x), u32::from(p))).collect();
     let niebla = if m.ocultar_fuera {
         vec![]
     } else {
         capa_de(suelo.keys().map(|&(y, x)| (x, y)).filter(|c| !descubierto.contains(c)))
     };
     Mazmorra {
-        metros_casilla: m.metros_casilla,
         suelo: de_densa(&suelo_visto),
         oscuro,
         inicial: vec![],
@@ -443,6 +602,8 @@ pub fn vista_mazmorra(m: &Mazmorra, v: &VisionMapa) -> Mazmorra {
         ocultar_fuera: m.ocultar_fuera,
         visible: capa_de(visibles.into_iter()),
         niebla,
+        penumbra: capa_de(penumbra.into_iter()),
+        parcial: de_densa(&parcial),
     }
 }
 
@@ -459,8 +620,6 @@ mod tests {
     use super::*;
     use crate::tablero_general::mazmorra::{Luz, Muro, Tramo};
     use crate::tablero_general::modelos::Casilla;
-
-    const R: Rejilla = Rejilla { columnas: 10, filas: 8 };
 
     fn muro(x: u16, y: u16, vertical: bool) -> Muro {
         Muro { borde: Borde { x, y, vertical }, color: [0, 0, 0, 255], grosor: 3, automatico: false, puerta: None }
@@ -508,6 +667,56 @@ mod tests {
 
     fn todo(capa_x0: u16, capa_x1: u16, y0: u16, y1: u16) -> mazmorra::Capa {
         (y0..=y1).map(|y| Tramo { y, x0: capa_x0, x1: capa_x1, v: 1 }).collect()
+    }
+
+    fn estado_con(m: Mazmorra, instancias: Vec<Instancia>) -> EstadoPartida {
+        EstadoPartida { mapas: vec![mapa_con(m)], instancias_activas: instancias, ..Default::default() }
+    }
+
+    #[test]
+    fn una_ficha_que_se_pone_al_lado_abre_la_puerta_entera() {
+        // Pared en x = 5 con una puerta cerrada de dos bordes (y = 3 y 4)
+        let mut muros: Vec<Muro> = (0..8).map(|y| muro(5, y, true)).collect();
+        muros[3].puerta = Some(false);
+        muros[4].puerta = Some(false);
+        let m = Mazmorra { suelo: todo(0, 9, 0, 7), muros, ..Default::default() };
+        let est = estado_con(m, vec![ficha(1, 4, 3, 0, vec![])]);
+        let puerta = vec![Borde { x: 5, y: 3, vertical: true }, Borde { x: 5, y: 4, vertical: true }];
+        // Acaba de llegar (o venía de otra casilla): la abre, entera y una sola vez
+        assert_eq!(puertas_que_abre(&est, 1, None), vec![(1, puerta.clone())]);
+        let lejos = Some((Some(1), Coordenada::Casilla(Casilla { x: 1, y: 1 }), (1, 1)));
+        assert_eq!(puertas_que_abre(&est, 1, lejos), vec![(1, puerta)]);
+        // Si no se ha movido (p. ej. otro cambio de la instancia), no: así se puede volver a cerrar con ella al lado
+        let quieta = Some((Some(1), Coordenada::Casilla(Casilla { x: 4, y: 3 }), (1, 1)));
+        assert!(puertas_que_abre(&est, 1, quieta).is_empty());
+        // En diagonal o lejos, no; oculta, tampoco
+        assert!(puertas_que_abre(&estado_con(est.mapas[0].mazmorra.clone().unwrap(), vec![ficha(1, 4, 2, 0, vec![])]), 1, None).is_empty());
+        let mut oculta = ficha(1, 4, 3, 0, vec![]);
+        oculta.oculto = true;
+        assert!(puertas_que_abre(&estado_con(est.mapas[0].mazmorra.clone().unwrap(), vec![oculta]), 1, None).is_empty());
+    }
+
+    #[test]
+    fn con_negro_fuera_solo_se_pone_en_lo_descubierto() {
+        // Suelo en x 0..5; la zona inicial es (0..1, 0); explorado (2, 0); el resto del suelo, sin descubrir
+        let m = Mazmorra {
+            suelo: todo(0, 5, 0, 7),
+            inicial: todo(0, 1, 0, 0),
+            explorado: todo(2, 2, 0, 0),
+            ocultar_fuera: true,
+            ..Default::default()
+        };
+        let est = estado_con(m.clone(), vec![]);
+        assert!(en_lo_descubierto(&est, &ficha(1, 0, 0, 0, vec![1])), "zona inicial");
+        assert!(en_lo_descubierto(&est, &ficha(1, 2, 0, 0, vec![1])), "explorado");
+        assert!(!en_lo_descubierto(&est, &ficha(1, 4, 6, 0, vec![1])), "suelo sin descubrir");
+        assert!(!en_lo_descubierto(&est, &ficha(1, 8, 0, 0, vec![1])), "fuera de la mazmorra");
+        // Lo que ve ahora una ficha de un jugador también vale
+        let est = estado_con(m.clone(), vec![ficha(2, 1, 0, 0, vec![1])]);
+        assert!(en_lo_descubierto(&est, &ficha(1, 4, 6, 0, vec![1])), "sin muros, la ficha ve todo el suelo claro");
+        // Sin «negro fuera», cualquier sitio
+        let est = estado_con(Mazmorra { ocultar_fuera: false, ..m }, vec![]);
+        assert!(en_lo_descubierto(&est, &ficha(1, 8, 0, 0, vec![1])));
     }
 
     #[test]
@@ -560,21 +769,21 @@ mod tests {
     #[test]
     fn a_oscuras_solo_hasta_la_vision_nocturna_y_con_luz() {
         let oscuro = todo(0, 9, 0, 7);
-        let m = Mazmorra { suelo: todo(0, 9, 0, 7), oscuro: oscuro.clone(), metros_casilla: 1.5, ..Default::default() };
+        let m = Mazmorra { suelo: todo(0, 9, 0, 7), oscuro: oscuro.clone(), ..Default::default() };
         // Sin visión nocturna solo ve su casilla
         let v = calcular(&mapa_con(m.clone()), &[ficha(1, 2, 2, 0, vec![1])]).unwrap();
         assert_eq!(v.visibles, HashSet::from([(2, 2)]));
-        // 3 m = 2 casillas
-        let v = calcular(&mapa_con(m.clone()), &[ficha(1, 2, 2, 3, vec![1])]).unwrap();
+        // 2 m = 2 casillas
+        let v = calcular(&mapa_con(m.clone()), &[ficha(1, 2, 2, 2, vec![1])]).unwrap();
         assert!(v.visibles.contains(&(4, 2)) && !v.visibles.contains(&(5, 2)));
-        // Una luz en (8, 2) de 3 m ilumina lo suyo, y se ve desde lejos
-        let con_luz = Mazmorra { luces: vec![Luz { x: 8, y: 2, radio: 3 }], ..m.clone() };
+        // Una luz en (8, 2) de 2 m ilumina lo suyo, y se ve desde lejos
+        let con_luz = Mazmorra { luces: vec![Luz { x: 8, y: 2, radio: 2 }], ..m.clone() };
         let v = calcular(&mapa_con(con_luz), &[ficha(1, 2, 2, 0, vec![1])]).unwrap();
         assert!(v.visibles.contains(&(8, 2)) && v.visibles.contains(&(9, 3)));
         assert!(!v.visibles.contains(&(5, 2)));
         // Un muro tapa la luz: lo de detrás sigue apagado
         let muros = (0..8).map(|y| muro(7, y, true)).collect();
-        let tapada = Mazmorra { luces: vec![Luz { x: 8, y: 2, radio: 3 }], muros, ..m };
+        let tapada = Mazmorra { luces: vec![Luz { x: 8, y: 2, radio: 2 }], muros, ..m };
         let v = calcular(&mapa_con(tapada), &[]).unwrap();
         assert!(v.apagadas.contains(&(6, 2)) && !v.apagadas.contains(&(8, 2)));
     }
@@ -666,5 +875,122 @@ mod tests {
         }).collect();
         let mapa2 = mapa_con(Mazmorra { suelo: todo(0, 9, 0, 7), muros: muros2, ..Default::default() });
         assert!(!ve_puerta(&mapa2, &[ficha(1, 1, 3, 0, vec![1])], 1, puerta));
+    }
+}
+
+#[cfg(test)]
+mod tests_penumbra {
+    use super::*;
+    use crate::tablero_general::mazmorra::{Luz, Muro, Tramo};
+
+    /// Sala grande con una luz, un pasillo de 1 hacia abajo hasta la sala de la ficha y otro hacia arriba (puerta abierta).
+    fn salas() -> (Mazmorra, HashSet<Celda>) {
+        let mut suelo: HashSet<Celda> = HashSet::new();
+        for y in 6..13 {
+            for x in 4..12 {
+                suelo.insert((x, y));
+            }
+        }
+        for y in 14..17 {
+            for x in 6..9 {
+                suelo.insert((x, y));
+            }
+        }
+        for y in 2..5 {
+            for x in 6..9 {
+                suelo.insert((x, y));
+            }
+        }
+        suelo.insert((7, 13));
+        suelo.insert((7, 5));
+        let mut bordes = vec![];
+        for &(x, y) in &suelo {
+            if y == 0 || !suelo.contains(&(x, y - 1)) {
+                bordes.push(Borde { x, y, vertical: false });
+            }
+            if !suelo.contains(&(x, y + 1)) {
+                bordes.push(Borde { x, y: y + 1, vertical: false });
+            }
+            if x == 0 || !suelo.contains(&(x - 1, y)) {
+                bordes.push(Borde { x, y, vertical: true });
+            }
+            if !suelo.contains(&(x + 1, y)) {
+                bordes.push(Borde { x: x + 1, y, vertical: true });
+            }
+        }
+        let puerta = Borde { x: 7, y: 6, vertical: false };
+        let muros: Vec<Muro> = bordes
+            .into_iter()
+            .map(|b| Muro { borde: b, color: [0, 0, 0, 255], grosor: 3, automatico: true, puerta: (b == puerta).then_some(true) })
+            .collect();
+        let capa: Vec<Tramo> = suelo.iter().map(|&(x, y)| Tramo { y, x0: x, x1: x, v: 1 }).collect();
+        let m = Mazmorra { suelo: capa.clone(), oscuro: capa, muros, luces: vec![Luz { x: 7, y: 9, radio: 6 }], ..Default::default() };
+        (m, suelo)
+    }
+
+    fn vision_de(m: &Mazmorra, radio: f64) -> VisionMapa {
+        let r = Rejilla { columnas: 20, filas: 20 };
+        let tapa = bloqueos(m);
+        let apagadas = apagadas(r, m, &tapa);
+        let obs = vec![Observador { x: 7.5, y: 15.5, radio, cuerpo: vec![(7, 15)], jugadores: vec![1] }];
+        let Vistas { visibles, en_sombra, parcial } = ven(r, &tapa, &apagadas, &obs);
+        let suelo = mazmorra::casillas_de(&m.suelo).collect();
+        VisionMapa { rejilla: Some(r), visibles, suelo, apagadas, en_sombra, parcial }
+    }
+
+    #[test]
+    fn lo_que_tapa_un_muro_no_deja_a_media_luz_lo_que_se_ve() {
+        // Por el pasillo estrecho solo se ve la columna del centro de la sala iluminada: no lleva media luz
+        let (m, _) = salas();
+        let v = vision_de(&m, 1.0);
+        for y in [4, 5, 11, 12, 13] {
+            assert!(v.visibles.contains(&(7, y)), "la casilla (7, {y}) se ve");
+        }
+        let vista = vista_mazmorra(&m, &v);
+        let penumbra: Vec<Celda> = mazmorra::casillas_de(&vista.penumbra).collect();
+        for y in [4, 5, 6, 7, 8, 9, 10, 11, 12, 13] {
+            assert!(!penumbra.contains(&(7, y)), "(7, {y}) a media luz: {penumbra:?}");
+        }
+        // Lo que sí corta la oscuridad (la fila de arriba, fuera del radio de la luz) sí la lleva
+        assert!(penumbra.contains(&(7, 3)));
+    }
+
+    #[test]
+    fn el_borde_de_la_oscuridad_si_va_a_media_luz() {
+        // Sin la luz, la ficha ve 2 casillas: la última que ve (pasillo) toca una a oscuras que tendría a la vista
+        let (mut m, _) = salas();
+        m.luces.clear();
+        let v = vision_de(&m, 2.0);
+        assert!(v.visibles.contains(&(7, 13)) && !v.visibles.contains(&(7, 12)));
+        assert!(v.en_sombra.contains(&(7, 12)));
+        let vista = vista_mazmorra(&m, &v);
+        let penumbra: Vec<Celda> = mazmorra::casillas_de(&vista.penumbra).collect();
+        assert!(penumbra.contains(&(7, 13)), "{penumbra:?}");
+    }
+
+    #[test]
+    fn el_borde_del_cono_se_ve_en_parte() {
+        // Desde la sala de abajo, por el pasillo de 1, el cono se abre en la sala grande: sus bordes cruzan casillas
+        let (m, _) = salas();
+        let v = vision_de(&m, 1.0);
+        assert!(!v.parcial.is_empty());
+        assert!(v.parcial.values().all(|&p| (1..=99).contains(&p)));
+        // La columna del centro se ve entera; lo de detrás de un muro, nada
+        for y in 6..=13 {
+            assert!(!v.parcial.contains_key(&(7, y)), "(7, {y}) se ve entera");
+        }
+        assert!(!v.parcial.contains_key(&(4, 12)) && !v.visibles.contains(&(4, 12)));
+        // Alguna casilla con el centro fuera se ve en parte (no cuenta para el juego, solo para el dibujo)
+        assert!(v.parcial.keys().any(|c| !v.visibles.contains(c)));
+        // Se manda su suelo y no va en la niebla
+        let vista = vista_mazmorra(&m, &v);
+        let suelo: HashSet<Celda> = mazmorra::casillas_de(&vista.suelo).collect();
+        let niebla: HashSet<Celda> = mazmorra::casillas_de(&vista.niebla).collect();
+        let parcial: HashMap<Celda, u32> = vista.parcial.iter().flat_map(|t| (t.x0..=t.x1).map(move |x| ((x, t.y), t.v))).collect();
+        assert_eq!(parcial.len(), v.parcial.len());
+        for (c, p) in &parcial {
+            assert_eq!(u32::from(v.parcial[c]), *p);
+            assert!(suelo.contains(c) && !niebla.contains(c));
+        }
     }
 }

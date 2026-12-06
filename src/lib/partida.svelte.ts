@@ -13,13 +13,13 @@ import { iniciarImagenes, importarImagen } from "$lib/imagenes";
 import { miniaturas } from "$lib/miniaturas.svelte";
 import { conversionImagen } from "$lib/conversionImagen.svelte";
 import { enviarAviso, avisoFoco } from "$lib/avisosTablero";
-import { desplazarGrupo, encajar, ladosInstancia, rejillaDe } from "$lib/tablero";
+import { desplazarGrupo, disposicionEnCuadricula, encajar, ladosInstancia, rejillaDe, tamanoCuerpo, type Lados } from "$lib/tablero";
 import { ajustesVista } from "$lib/ajustesVista.svelte";
 import { esJugador } from "$lib/modo";
 import { tiradas } from "$lib/tiradas.svelte";
 import { grupoParaEnter, ordenarPorGrupos, tieneElTurno } from "$lib/batalla";
 import type { PlantillaLeida } from "$lib/plantillaFicha";
-import type { Borde, EdicionMazmorra, Mazmorra } from "$lib/mazmorra";
+import { enLoDescubierto, type Borde, type EdicionMazmorra, type Mazmorra } from "$lib/mazmorra";
 import { vistaJugador } from "$lib/vistaJugador.svelte";
 
 export interface Zona {
@@ -321,7 +321,7 @@ export interface Entidad {
   /** Lo que suman o restan los botones − / + de cada valor (vida...) de esta ficha; solo los que no son 1. Lo guarda Rust. */
   pasos_valor?: PasoValor[];
   cuerpo: Cuerpo;
-  /** Visión nocturna: cuánto ve la ficha en la oscuridad, en metros (dato de serie de la ficha, como el cuerpo; 0 = sin definir). Por ahora no hace nada. */
+  /** Visión nocturna: cuánto ve la ficha en la oscuridad, en metros = casillas (dato de serie de la ficha, como el cuerpo; 0 = sin definir). La usa la visión de las mazmorras. */
   vision: number;
   zona_id: number;
   foto_url: string | null;
@@ -1403,7 +1403,7 @@ class Partida {
    * seleccionada; en el tablero no (así no se dibujan sus formas al soltarla).
    */
   async instanciar(idEntidad: number, destino: Destino | DestinoMapa | null, oculto = false) {
-    if (!this.puedeAccionVisual) return;
+    if (!this.puedeAccionVisual || this.#fueraDeLoDescubierto([idEntidad], destino)) return;
     const instancia = await this.#cambiarInstancias<Instancia>("instanciar_entidad", { idEntidad, destino, oculto });
     if (instancia && destino === null) this.seleccionarInstancia(instancia);
   }
@@ -1414,7 +1414,7 @@ class Partida {
    * Como con una sola: en «Fichas activas» quedan todas con el foco; en el tablero, ninguna.
    */
   async instanciarVarias(idsEntidades: number[], destino: Destino | DestinoMapa | null, oculto = false) {
-    if (!this.puedeAccionVisual) return;
+    if (!this.puedeAccionVisual || this.#fueraDeLoDescubierto(idsEntidades, destino)) return;
     const creadas = await this.#cambiarInstancias<Instancia[]>("instanciar_entidades", { ids: idsEntidades, destino, oculto });
     if (creadas?.length && destino === null) this.#cambiarFoco(creadas.map((i) => i.id_instancia));
   }
@@ -1466,7 +1466,9 @@ class Partida {
     const rejilla = this.#rejillaDelMapa(destino.id_mapa);
     const inst = this.instancias.find((i) => i.id_instancia === idInstancia);
     if (rejilla && inst) {
-      this.#adelantarPosiciones(destino.id_mapa, new Map([[idInstancia, encajar(rejilla, destino.casilla, ladosInstancia(inst))]]));
+      const casilla = encajar(rejilla, destino.casilla, ladosInstancia(inst));
+      if (this.#sitiosFueraDeLoDescubierto(destino.id_mapa, [{ casilla, lados: ladosInstancia(inst) }])) return;
+      this.#adelantarPosiciones(destino.id_mapa, new Map([[idInstancia, casilla]]));
     }
     await this.#cambiarInstancias("mover_instancia", { idInstancia, destino });
   }
@@ -1484,6 +1486,7 @@ class Partida {
     });
     if (rejilla && grupo.length === ids.length) {
       const destinos = desplazarGrupo(rejilla, grupo, dx, dy);
+      if (this.#sitiosFueraDeLoDescubierto(idMapa, grupo.map((f, k) => ({ casilla: destinos[k], lados: f.lados })))) return;
       this.#adelantarPosiciones(idMapa, new Map(grupo.map((f, k) => [f.id, destinos[k]])));
     }
     await this.#cambiarInstancias("mover_instancias", { ids, idMapa, dx, dy });
@@ -1503,6 +1506,33 @@ class Partida {
     if (esJugador || !this.puedeAccionVisual || ids.length === 0) return;
     this.instancias = this.instancias.map((i) => (ids.includes(i.id_instancia) ? { ...i, id_mapa: idMapa, coordenadas: "NoPuesto" as const } : i));
     await this.#cambiarInstancias("asignar_instancias_a_mapa", { ids, idMapa });
+  }
+
+  /**
+   * Un jugador no intenta poner fichas fuera de lo descubierto de una mazmorra con «negro fuera» (`enLoDescubierto`): el host lo
+   * rechazaría y la ficha saltaría allí y volvería. Avisa y dice si hay que dejarlo. El host pone donde quiera.
+   */
+  #sitiosFueraDeLoDescubierto(idMapa: number, sitios: { casilla: Casilla; lados: Lados }[]): boolean {
+    if (!esJugador) return false;
+    const mapa = this.mapas.find((m) => m.id === idMapa) ?? (this.mapaActual?.id === idMapa ? this.mapaActual : null);
+    const fuera = sitios.some((s) => !enLoDescubierto(mapa?.mazmorra, s.casilla, s.lados));
+    if (fuera) this.avisar("Solo puedes poner tus fichas en lo que se ha descubierto de la mazmorra");
+    return fuera;
+  }
+
+  /** Lo mismo al sacar fichas del banco a una casilla: dónde caerían (la primera ahí, las demás en cuadrícula, como Rust). */
+  #fueraDeLoDescubierto(idsEntidades: number[], destino: Destino | DestinoMapa | null): boolean {
+    if (!esJugador || !destino || destino.casilla == null) return false;
+    const rejilla = this.#rejillaDelMapa(destino.id_mapa);
+    if (!rejilla) return false;
+    const lados = idsEntidades.map((id) => {
+      const e = this.banco.find((f) => f.id === id);
+      // Una única que ya está en el tablero conserva su giro
+      const puesta = e?.es_unico ? this.instancias.find((i) => i.base.id === id) : undefined;
+      return puesta ? ladosInstancia(puesta) : tamanoCuerpo(e?.cuerpo);
+    });
+    const casillas = disposicionEnCuadricula(rejilla, destino.casilla, lados);
+    return this.#sitiosFueraDeLoDescubierto(destino.id_mapa, casillas.map((casilla, k) => ({ casilla, lados: lados[k] })));
   }
 
   /** Rejilla de un mapa con su tamaño guardado: la misma con la que calcula Rust. */

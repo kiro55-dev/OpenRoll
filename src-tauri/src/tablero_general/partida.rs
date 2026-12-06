@@ -78,6 +78,8 @@ pub(crate) fn registrar(est: &mut EstadoPartida, almacen: &Almacen, delta: Delta
     let turnos = macros::vigilar_turnos(est).then(|| macros::turnos(est));
     // Si puede cambiar lo que ven las fichas de los jugadores (mazmorras): se recalcula y se registra lo que descubren
     let vision = crate::tablero_general::vision::afecta(&delta);
+    // Una ficha que se pone al lado de una puerta cerrada la abre: dónde estaba antes (para saber si se ha movido)
+    let movida = crate::tablero_general::vision::instancia_que_cambia(&delta).map(|id| (id, crate::tablero_general::vision::sitio_de(est, id)));
 
     match est.registrar(almacen, delta) {
         Ok(()) => {
@@ -89,6 +91,11 @@ pub(crate) fn registrar(est: &mut EstadoPartida, almacen: &Almacen, delta: Delta
             }
             if let Some(turnos) = turnos {
                 macros::tras_cambio_de_turno(est, almacen, &turnos);
+            }
+            if let Some((id, antes)) = movida {
+                for (id_mapa, bordes) in crate::tablero_general::vision::puertas_que_abre(est, id, antes) {
+                    registrar(est, almacen, DeltaPartida::PuertaAlternada { id_mapa, bordes, abierta: true });
+                }
             }
             if vision {
                 crate::tablero_general::vision::recalcular_todo(est);
@@ -778,30 +785,8 @@ pub fn instanciar_entidades(ids: Vec<u16>,
 pub fn instanciar_entidades_en(ids: Vec<u16>,
     destino: Option<instancias::Destino>, oculto: bool, state: &AppState) -> Result<Vec<Instancia>, String> {
     let mut est = state.lock();
-    let mut destinos: Vec<Option<instancias::Destino>> = vec![None; ids.len()];
-    if let Some(d) = destino {
-        let mapa = est.mapas.iter().find(|m| m.id == d.id_mapa).ok_or("Ese mapa no existe")?;
-        let lados: Vec<(u16, u16)> = ids
-            .iter()
-            .map(|id| {
-                let e = est.banco_entidades.iter().find(|e| e.id == *id).ok_or("Esa ficha no existe")?;
-                // Una única que ya está en el tablero conserva su giro al moverse
-                let reutilizada = e.es_unico.then(|| est.instancias_activas.iter().find(|i| i.base.id == e.id)).flatten();
-                Ok(reutilizada.map_or_else(|| tablero::tamano_cuerpo(&e.cuerpo), tablero::lados_instancia))
-            })
-            .collect::<Result<_, String>>()?;
-        destinos = match d.casilla {
-            Some(primera) => tablero::disposicion_en_cuadricula(tablero::Rejilla::de(mapa), primera, &lados)
-                .into_iter()
-                .map(|casilla| Some(instancias::Destino { id_mapa: d.id_mapa, casilla: Some(casilla) }))
-                .collect(),
-            // Asignadas al mapa sin casilla: no hay cuadrícula que repartir
-            None => vec![Some(d); ids.len()],
-        };
-    }
-
     let mut creadas = Vec::new();
-    for (id, destino) in ids.into_iter().zip(destinos) {
+    for (id, destino) in ids.iter().copied().zip(destinos_de_grupo(&est, &ids, destino)?) {
         let delta = instancias::instanciar(&est, id, destino, oculto)?;
         if let DeltaPartida::InstanciaCreada(i) | DeltaPartida::InstanciaModificada(i) = &delta {
             creadas.push(i.clone());
@@ -809,6 +794,30 @@ pub fn instanciar_entidades_en(ids: Vec<u16>,
         registrar(&mut est, &state.almacen, delta);
     }
     Ok(visibilidad::instancias_para_el_master(&creadas, visibilidad::OCULTAR_PRIVADOS_AL_MASTER, &est.definiciones_parametros))
+}
+
+/// Dónde cae cada ficha de un grupo que se instancia de golpe: con casilla, la primera en ella y las demás en cuadrícula
+/// (`tablero::disposicion_en_cuadricula`); asignadas a un mapa sin casilla, todas igual; sin destino, ninguna colocada.
+pub fn destinos_de_grupo(est: &EstadoPartida, ids: &[u16], destino: Option<instancias::Destino>) -> Result<Vec<Option<instancias::Destino>>, String> {
+    let Some(d) = destino else { return Ok(vec![None; ids.len()]) };
+    let mapa = est.mapas.iter().find(|m| m.id == d.id_mapa).ok_or("Ese mapa no existe")?;
+    let lados: Vec<(u16, u16)> = ids
+        .iter()
+        .map(|id| {
+            let e = est.banco_entidades.iter().find(|e| e.id == *id).ok_or("Esa ficha no existe")?;
+            // Una única que ya está en el tablero conserva su giro al moverse
+            let reutilizada = e.es_unico.then(|| est.instancias_activas.iter().find(|i| i.base.id == e.id)).flatten();
+            Ok(reutilizada.map_or_else(|| tablero::tamano_cuerpo(&e.cuerpo), tablero::lados_instancia))
+        })
+        .collect::<Result<_, String>>()?;
+    Ok(match d.casilla {
+        Some(primera) => tablero::disposicion_en_cuadricula(tablero::Rejilla::de(mapa), primera, &lados)
+            .into_iter()
+            .map(|casilla| Some(instancias::Destino { id_mapa: d.id_mapa, casilla: Some(casilla) }))
+            .collect(),
+        // Asignadas al mapa sin casilla: no hay cuadrícula que repartir
+        None => vec![Some(d); ids.len()],
+    })
 }
 
 /// Mueve una instancia a otra casilla o, con `None`, la quita del tablero (sigue activa).
@@ -2133,6 +2142,37 @@ mod tests_partidas {
         let v = vista_jugadores_en(&state.lock());
         assert!(!v.instancias.contains(&1) && v.instancias.contains(&3));
         assert_eq!(mazmorra::contar(&v.mapas[0].mazmorra.as_ref().unwrap().suelo), 20);
+    }
+
+    #[test]
+    fn mover_una_ficha_al_lado_de_una_puerta_cerrada_la_abre() {
+        use crate::tablero_general::instancias::Destino;
+        use crate::tablero_general::mazmorra::{Borde, EdicionMazmorra, EstiloMuro, Tramo};
+        let state = estado_en_a("puerta_sola");
+        ficha_con_instancias(&state);
+        let mapa = Mapa {
+            id: 1, id_zona: 1, nombre: "1".into(), url_imagen_fondo: None, ancho: 1000, alto: 1000, rejilla: 50,
+            color_opacidad: vec![255, 255, 255, 76], grosor: 1, orden: 0, compartido: true, batalla: None, mazmorra: None,
+        };
+        procesar_delta(&state, DeltaPartida::MapaCreado(zona(1), mapa));
+        let muro = EstiloMuro { color: [0, 0, 0, 255], grosor: 3 };
+        let suelo: Vec<Tramo> = (0..4).map(|y| Tramo { y, x0: 0, x1: 9, v: 1 }).collect();
+        editar_mazmorra_en(1, &EdicionMazmorra::Suelo { casillas: suelo, color: Some([90, 90, 90, 255]), muro }, &state).unwrap();
+        let puerta = Borde { x: 5, y: 2, vertical: true };
+        editar_mazmorra_en(1, &EdicionMazmorra::Puertas { bordes: vec![puerta], estilo: muro, puerta: true }, &state).unwrap();
+        let abierta = |s: &AppState| s.lock().mapas[0].mazmorra.as_ref().unwrap().muros.iter().find(|w| w.borde == puerta).unwrap().puerta;
+        assert_eq!(abierta(&state), Some(false), "nace cerrada");
+        // Lejos: sigue cerrada. Al lado (su borde derecho es la puerta): se abre sola, sea de quien sea la ficha
+        mover_instancia_en(1, Some(Destino { id_mapa: 1, casilla: Some(Casilla { x: 1, y: 2 }) }), &state).unwrap();
+        assert_eq!(abierta(&state), Some(false));
+        mover_instancia_en(1, Some(Destino { id_mapa: 1, casilla: Some(Casilla { x: 4, y: 2 }) }), &state).unwrap();
+        assert_eq!(abierta(&state), Some(true));
+        // Se puede volver a cerrar con la ficha al lado: espejarla o girarla (1×1: ocupa lo mismo) no la vuelve a abrir
+        alternar_puerta_en(1, puerta, &state).unwrap();
+        assert_eq!(abierta(&state), Some(false));
+        espejar_instancia_en(1, &state).unwrap();
+        rotar_instancia_en(1, &state).unwrap();
+        assert_eq!(abierta(&state), Some(false), "no se ha movido");
     }
 
     #[test]

@@ -1,7 +1,8 @@
 // src/lib/dibujoMazmorra.ts
 // Dibuja la mazmorra de un mapa en el canvas del tablero (en px de pantalla) y en la miniatura de la lista de mapas. Solo pinta: lo que
 // es cada cosa está en $lib/mazmorra.
-//  * Siempre: el suelo con su color, los muros (opacos) con su grosor y las puertas (cerrada maciza, abierta discontinua) y, si el
+//  * Siempre: el suelo con su color, los muros (opacos) con su grosor y las puertas (como en un plano: la hoja azul desplazada de
+//    la línea del muro si está cerrada, girada con su arco si está abierta) y, si el
 //    mapa lo pide (`ocultar_fuera`), negro todo lo que no es mazmorra: el canvas va encima del fondo, así que dentro de la
 //    mazmorra el suelo con transparencia deja ver la imagen.
 //  * Para un jugador (o el host en «Vista jugador»): la mazmorra ya filtrada por Rust; el suelo por descubrir en negro, lo
@@ -9,7 +10,10 @@
 //  * En el modo creador: la oscuridad, la zona inicial, las luces con su radio, lo seleccionado y lo que se está pintando; cada
 //    capa se puede esconder («Capas visibles»).
 import type { Camara, RejillaTablero } from "$lib/tablero";
-import { claveBorde, claveCasilla, desempaquetar, extremosBorde, velosDeNiebla, type Borde, type Mazmorra, type SeleccionMazmorra } from "$lib/mazmorra";
+import {
+  claveBorde, claveCasilla, desempaquetar, extremosBorde, tramosDePuertas, velosDeNiebla, OPACIDAD_VELO, type Borde, type Mazmorra, type SeleccionMazmorra,
+  type TramoPuerta
+} from "$lib/mazmorra";
 import type { CapaVisible, VistaTrazo } from "$lib/modoCreador.svelte";
 
 export interface OpcionesDibujoMazmorra {
@@ -26,11 +30,11 @@ export interface OpcionesDibujoMazmorra {
 const NEGRO_FUERA = "rgb(0, 0, 0)";
 const NEGRO_FUERA_CREADOR = "rgba(0, 0, 0, 0.75)";
 /** Lo explorado que los jugadores ya no ven (claro u oscuro): se ve el suelo, algo apagado. */
-const VELO_EXPLORADO = "rgba(24, 24, 27, 0.35)";
+const VELO_EXPLORADO = `rgba(24, 24, 27, ${OPACIDAD_VELO.explorado})`;
 /** Lo oscuro que los jugadores no ven ahora (fuera de la mazmorra se intuye la imagen). */
-const VELO_OSCURO = "rgba(0, 0, 0, 0.65)";
+const VELO_OSCURO = `rgba(0, 0, 0, ${OPACIDAD_VELO.oscuro})`;
 /** Lo que se ve justo al lado de una casilla a oscuras: a media luz (50 %). */
-const VELO_PENUMBRA = "rgba(0, 0, 0, 0.5)";
+const VELO_PENUMBRA = `rgba(0, 0, 0, ${OPACIDAD_VELO.penumbra})`;
 
 const css = ([r, g, b, a]: readonly number[], alfa = a / 255) => `rgba(${r}, ${g}, ${b}, ${alfa})`;
 /** Los muros no tienen transparencia (aunque una partida vieja guarde otra A). */
@@ -79,6 +83,44 @@ const dentro = (r: RejillaTablero, b: Borde) => (b.vertical ? b.x <= r.columnas 
 /** Grosor en pantalla de un muro (su grosor es en px de la imagen del mapa). */
 const anchoDe = (grosor: number, cam: Camara) => Math.max(1.5, grosor * cam.zoom);
 
+/** La hoja de una puerta: azul, para que se distinga de un muro. */
+const COLOR_PUERTA = "rgb(14, 165, 233)";
+
+/**
+ * Una puerta entera, como en un plano. Cerrada: la hoja ocupa el hueco del muro, más fina y DESPLAZADA de su línea (abajo o a la
+ * derecha), así se ve que no es un muro más. Abierta: la línea del muro, discontinua.
+ */
+function dibujarPuerta(ctx: CanvasRenderingContext2D, cam: Camara, r: RejillaTablero, t: TramoPuerta) {
+  const fuera = t.vertical ? t.linea > r.columnas || t.desde >= r.filas : t.linea > r.filas || t.desde >= r.columnas;
+  if (fuera) return;
+  const hasta = Math.min(t.hasta, (t.vertical ? r.filas : r.columnas) - 1);
+  const ancho = anchoDe(t.grosor, cam);
+  const hoja = Math.max(2, ancho * 0.55);
+  // A pantalla: a lo largo de la línea y en la línea
+  const a = (pos: number) => (t.vertical ? cam.y + pos * r.altoCasilla * cam.zoom : cam.x + pos * r.anchoCasilla * cam.zoom);
+  const l = t.vertical ? cam.x + t.linea * r.anchoCasilla * cam.zoom : cam.y + t.linea * r.altoCasilla * cam.zoom;
+  const punto = (largo: number, perp: number): [number, number] => (t.vertical ? [perp, largo] : [largo, perp]);
+  const [ini, fin] = [a(t.desde), a(hasta + 1)];
+  ctx.lineCap = "butt";
+  ctx.strokeStyle = COLOR_PUERTA;
+  ctx.lineWidth = hoja;
+  ctx.beginPath();
+  if (!t.abierta) {
+    const desplazada = l + Math.max(2, ancho * 0.45);
+    ctx.moveTo(...punto(ini, desplazada));
+    ctx.lineTo(...punto(fin, desplazada));
+    ctx.stroke();
+    return;
+  }
+  // Abierta: la misma línea, discontinua (sin hoja girada)
+  const trazo = Math.max(4, hoja * 2.5);
+  ctx.setLineDash([trazo, trazo]);
+  ctx.moveTo(...punto(ini, l));
+  ctx.lineTo(...punto(fin, l));
+  ctx.stroke();
+  ctx.setLineDash([]);
+}
+
 export function dibujarMazmorra(ctx: CanvasRenderingContext2D, cam: Camara, r: RejillaTablero, m: Mazmorra | null | undefined, o: OpcionesDibujoMazmorra) {
   ctx.save();
   if (m) {
@@ -94,47 +136,35 @@ export function dibujarMazmorra(ctx: CanvasRenderingContext2D, cam: Camara, r: R
       rellenarTramos(ctx, cam, r, velos.atenuado, () => VELO_EXPLORADO);
       rellenarTramos(ctx, cam, r, velos.oscuro, () => VELO_OSCURO);
       rellenarTramos(ctx, cam, r, velos.penumbra, () => VELO_PENUMBRA);
+      // Lo que se ve en parte (el borde del cono): tan claro como la parte que se ve
+      rellenarTramos(ctx, cam, r, velos.parcial, (v) => `rgba(0, 0, 0, ${v / 100})`);
     }
     // 2. Ayudas del modo creador: oscuridad y zona inicial
     if (o.creador && o.ver.oscuridad) rellenarTramos(ctx, cam, r, m.oscuro ?? [], () => "rgba(8, 8, 35, 0.55)");
     if (o.creador && o.ver.inicial) {
       rellenarTramos(ctx, cam, r, m.inicial ?? [], () => "rgba(56, 189, 248, 0.22)");
     }
-    // 3. Muros y puertas
-    ctx.lineCap = "square";
-    for (const w of o.creador && !o.ver.muros ? [] : (m.muros ?? [])) {
-      if (!dentro(r, w.borde)) continue;
-      const ancho = anchoDe(w.grosor, cam);
-      ctx.beginPath();
-      trazarBorde(ctx, cam, r, w.borde);
-      ctx.strokeStyle = cssMuro(w.color);
-      ctx.lineWidth = ancho;
-      if (w.puerta === true) {
-        // Abierta: discontinua y más fina
-        ctx.setLineDash([Math.max(3, ancho * 1.5), Math.max(3, ancho * 1.5)]);
-        ctx.lineWidth = Math.max(1.5, ancho * 0.6);
+    // 3. Muros y, en su hueco, las puertas
+    if (!o.creador || o.ver.muros) {
+      ctx.lineCap = "square";
+      for (const w of m.muros ?? []) {
+        if (w.puerta != null || !dentro(r, w.borde)) continue;
+        ctx.beginPath();
+        trazarBorde(ctx, cam, r, w.borde);
+        ctx.strokeStyle = cssMuro(w.color);
+        ctx.lineWidth = anchoDe(w.grosor, cam);
         ctx.stroke();
-        ctx.setLineDash([]);
-      } else {
-        ctx.stroke();
-        if (w.puerta === false) {
-          // Cerrada: una línea clara por dentro la distingue de un muro
-          ctx.beginPath();
-          trazarBorde(ctx, cam, r, w.borde);
-          ctx.strokeStyle = "rgba(251, 191, 36, 0.9)";
-          ctx.lineWidth = Math.max(1, ancho * 0.35);
-          ctx.stroke();
-        }
       }
+      for (const t of tramosDePuertas(m.muros)) dibujarPuerta(ctx, cam, r, t);
     }
     // 4. Luces (modo creador): el radio que alcanza y un sol en su casilla
     if (o.creador && o.ver.luces) {
-      const metros = m.metros_casilla > 0 ? m.metros_casilla : 1.5;
       for (const l of m.luces ?? []) {
         if (l.x >= r.columnas || l.y >= r.filas) continue;
         const cx = cam.x + (l.x + 0.5) * r.anchoCasilla * cam.zoom;
         const cy = cam.y + (l.y + 0.5) * r.altoCasilla * cam.zoom;
-        const radio = (l.radio / metros) * r.anchoCasilla * cam.zoom;
+        // Una casilla = un metro
+        const radio = l.radio * r.anchoCasilla * cam.zoom;
         ctx.beginPath();
         ctx.arc(cx, cy, radio, 0, Math.PI * 2);
         ctx.fillStyle = "rgba(250, 204, 21, 0.07)";

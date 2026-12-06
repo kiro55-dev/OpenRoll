@@ -236,7 +236,7 @@
 
       <span class="et">Visión nocturna</span>
       <div class="celda ancha">
-        <CampoNumero bind:value={ficha.vision} min={0} max={10000} ancho={45} sufijo="m" titulo="Cuánto ve la ficha en la oscuridad, en metros (por ahora no hace nada; clic en el campo y rueda del ratón para ajustar)" />
+        <CampoNumero bind:value={ficha.vision} min={0} max={10000} ancho={45} sufijo="m" titulo="Cuánto ve la ficha en la oscuridad de una mazmorra, en metros (una casilla = un metro; clic en el campo y rueda del ratón para ajustar)" />
       </div>
 
       <!-- Los parámetros de la partida, uno por fila y en su orden -->

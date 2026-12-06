@@ -285,12 +285,17 @@ su pantalla relee. Las peticiones de un jugador se ejecutan **en orden**, una a 
 - **Mazmorras: niebla y puertas (protocolo 20).** Un mapa con mazmorra le llega al jugador con la mazmorra FILTRADA
   (`vision::vista_mazmorra`, igual para todos los jugadores): solo el suelo descubierto (explorado, zona inicial o visible
   ahora), los muros y puertas que tocan una casilla vista (explorada, zona inicial o visible ahora; de una sala sin ver no sale ni el borde), la oscuridad de eso, `visible` (lo que
-  ven ahora las fichas de los jugadores) y `niebla` (el suelo por descubrir, que se pinta negro; con «Fuera de la mazmorra,
+  ven ahora las fichas de los jugadores), `penumbra` (lo visible junto a algo que no se ve por estar a oscuras, que se pinta a
+  media luz; solo revela que esa casilla vecina está oscura), `parcial` (las casillas que se ven solo en parte, el borde del cono
+  que dejan las esquinas, con el porcentaje visto; también se manda su suelo y sus muros) y `niebla` (el suelo por descubrir, que se pinta negro; con «Fuera de la mazmorra,
   negro» no se manda, para no revelar la silueta). Nunca las luces ni la zona inicial como tal. Las instancias ajenas que los
   jugadores no tienen a la vista (en la mazmorra, lo que no ven sus fichas; fuera, lo oscuro que nadie observa) no se envían,
   ni su arrastre en vivo. La acción `alternar_puerta` solo vale para una puerta que el jugador ve directamente con SUS fichas
-  (`vision::ve_puerta`) y no devuelve el mapa (llevaría la mazmorra entera). Límite aceptado: la imagen de fondo del mapa
-  viaja entera.
+  (`vision::ve_puerta`) y no devuelve el mapa (llevaría la mazmorra entera); además una puerta cerrada se abre sola cuando
+  una ficha (de quien sea, no oculta) se pone a su lado (lo hace el host al registrar el movimiento). Con «Fuera de la
+  mazmorra, negro», un jugador solo puede poner, mover o sacar del banco fichas sobre suelo descubierto
+  (`vision::en_lo_descubierto`, comprobado en `permitida_con` sobre el destino ya resuelto). Límite aceptado: la imagen de
+  fondo del mapa viaja entera.
 - **Variables en las tiradas (protocolo 11).** `tirar_dado` lleva `idInstancia`: la ficha con el foco del jugador (su
   foco es local), de la que salen las variables (`2d6 + f`). El host solo deja usar las de una ficha suya
   (`controla_instancia`). Los valores de las variables solo llegan al host y a los propietarios (`vista_jugador` los
