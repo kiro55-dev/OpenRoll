@@ -21,7 +21,7 @@
   import { dibujarPing, dibujarRecorrido, pingVivo } from '$lib/marcasTablero';
   import { apuntarArea } from '$lib/apuntarArea.svelte';
   import { modoCreador } from '$lib/modoCreador.svelte';
-  import { puertaEn } from '$lib/mazmorra';
+  import { haySeleccion, puertaEn } from '$lib/mazmorra';
   import { dibujarMazmorra } from '$lib/dibujoMazmorra';
   import { vistaJugador, comoJugador } from '$lib/vistaJugador.svelte';
   import { dibujarZona } from '$lib/fichasTablero';
@@ -1118,7 +1118,7 @@
     const t = /** @type {HTMLElement | null} */ (e.target);
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
     if (e.key === 'Escape' && modoCreador.pintando) modoCreador.cancelar();
-    else if (modoCreador.seleccion.casillas.size + modoCreador.seleccion.bordes.size + modoCreador.seleccion.luces.size === 0) return;
+    else if (!haySeleccion(modoCreador.seleccion)) return;
     else if (e.key === 'Delete') void modoCreador.borrarSeleccion();
     else modoCreador.vaciarSeleccion();
     e.preventDefault();

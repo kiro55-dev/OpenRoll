@@ -35,15 +35,82 @@
     <p class="ayuda-herramienta">{herramienta.ayuda}</p>
 
     {#if herramienta.id === "seleccion"}
-      {#if hayElegido}
-        <div class="resumen">
-          {#if seleccion.casillas.size}<span>{seleccion.casillas.size} casillas</span>{/if}
-          {#if seleccion.bordes.size}<span>{seleccion.bordes.size} muros</span>{/if}
-          {#if seleccion.luces.size}<span>{seleccion.luces.size} luces</span>{/if}
-        </div>
-      {:else}
-        <p class="pista">Elige muros, luces o casillas de suelo para cambiar su estilo.</p>
+      {#if !hayElegido}
+        <p class="pista">Elige muros, puertas, luces o casillas de suelo u oscuras para cambiar su estilo. Clic derecho sobre lo elegido para moverlo.</p>
       {/if}
+      <!-- Una sección por cada tipo de cosa elegida: cada una cambia solo lo suyo -->
+      {#each modoCreador.secciones as sec (sec.tipo)}
+        {#if sec.tipo !== "oscuridad"}
+          {@const tipo = sec.tipo}
+          <div class="apartado-estilo">{sec.titulo.toUpperCase()} <span class="cantidad">{sec.cantidad}</span></div>
+          {#if sec.ver.color}
+            <div class="fila">
+              <label for={`creador-${tipo}-color`}>Color</label>
+              <input
+                id={`creador-${tipo}-color`}
+                type="color"
+                class:varios={sec.color === null}
+                value={sec.color ?? "#808080"}
+                title={sec.color === null ? "Varios colores: elige uno para ponérselo a todo" : undefined}
+                oninput={(e) => modoCreador.previsualizar("color", valorDe(e), tipo)}
+                onchange={(e) => modoCreador.cambiar("color", valorDe(e), tipo)}
+              />
+              {#if sec.color === null}<span class="varios-texto">varios</span>{/if}
+            </div>
+          {/if}
+          {#if sec.ver.opacidad}
+            <div class="fila">
+              <label for={`creador-${tipo}-opacidad`}>Opacidad</label>
+              <input
+                id={`creador-${tipo}-opacidad`}
+                type="range"
+                min="0"
+                max="1"
+                step="0.05"
+                value={sec.opacidad ?? 1}
+                oninput={(e) => modoCreador.previsualizar("opacidad", numeroDe(e), tipo)}
+                onchange={(e) => modoCreador.cambiar("opacidad", numeroDe(e), tipo)}
+              />
+              <span class="porcentaje">{sec.opacidad === null ? "varios" : `${Math.round(sec.opacidad * 100)}%`}</span>
+            </div>
+          {/if}
+          {#if sec.ver.grosor}
+            <div class="fila">
+              <label for={`creador-${tipo}-grosor`}>Grosor</label>
+              <input
+                id={`creador-${tipo}-grosor`}
+                type="number"
+                min="1"
+                max={MAX_GROSOR_MURO}
+                value={sec.grosor ?? ""}
+                placeholder="varios"
+                oninput={(e) => modoCreador.previsualizar("grosor", numeroDe(e), tipo)}
+                onchange={(e) => modoCreador.cambiar("grosor", numeroDe(e), tipo)}
+              />
+              <span class="unidad">px</span>
+            </div>
+          {/if}
+          {#if sec.ver.radio}
+            <div class="fila">
+              <label for={`creador-${tipo}-radio`}>Radio</label>
+              <input
+                id={`creador-${tipo}-radio`}
+                type="number"
+                min="1"
+                max={MAX_RADIO_LUZ}
+                value={sec.radio ?? ""}
+                placeholder="varios"
+                oninput={(e) => modoCreador.previsualizar("radio", numeroDe(e), tipo)}
+                onchange={(e) => modoCreador.cambiar("radio", numeroDe(e), tipo)}
+              />
+              <span class="unidad" title={ayuda("Una casilla es un metro")}>m</span>
+            </div>
+          {/if}
+        {:else}
+          <div class="apartado-estilo">{sec.titulo.toUpperCase()} <span class="cantidad">{sec.cantidad}</span></div>
+          <p class="pista">Las casillas oscuras no tienen estilo: se pueden mover o borrar.</p>
+        {/if}
+      {/each}
     {/if}
 
     {#if modoCreador.dosEstilos}
@@ -83,7 +150,7 @@
         />
         <span class="unidad">px</span>
       </div>
-    {:else}
+    {:else if herramienta.id !== "seleccion"}
     {#if controles.ver.color}
       <div class="fila">
         <label for="creador-color">Color</label>
@@ -189,8 +256,6 @@
   .nombre { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: #f4f4f5; }
   .icono { width: 22px; display: inline-flex; justify-content: center; font-size: 15px; }
   .ayuda-herramienta { margin: 0; font-size: 11px; line-height: 1.35; color: #a1a1aa; }
-  .resumen { display: flex; flex-wrap: wrap; gap: 4px; }
-  .resumen span { background: #1e3a5f; border: 1px solid #38bdf8; border-radius: 10px; padding: 0 7px; font-size: 11px; color: #e0f2fe; }
   .fila { display: flex; align-items: center; gap: 6px; }
   .fila label { width: 74px; flex-shrink: 0; color: #a1a1aa; }
   .fila input[type="range"] { flex: 1; min-width: 0; }
@@ -200,6 +265,7 @@
   .porcentaje { min-width: 36px; text-align: right; }
   .unidad, .varios-texto { color: #a1a1aa; }
   .apartado-estilo { font-size: 10px; font-weight: bold; color: #71717a; margin-top: 2px; }
+  .cantidad { margin-left: 4px; background: #1e3a5f; border: 1px solid #38bdf8; border-radius: 10px; padding: 0 6px; color: #e0f2fe; font-weight: normal; }
   .pista { margin: 0; font-size: 11px; color: #71717a; }
   /* Varios colores seleccionados: la muestra sale rayada, sin ningún color concreto */
   input[type="color"].varios { background: repeating-linear-gradient(45deg, #52525b 0 4px, #27272a 4px 8px); }

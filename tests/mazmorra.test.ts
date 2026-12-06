@@ -20,6 +20,11 @@ import {
   desempaquetar,
   empaquetar,
   estiloComun,
+  hexDe,
+  partesSeleccion,
+  rangoDeMovimiento,
+  seleccionMovida,
+  soloTipo,
   perimetro,
   rejillaAdmiteMazmorra,
   type Mazmorra
@@ -110,7 +115,7 @@ describe("estilo común de lo seleccionado (como en Word)", () => {
     ],
     luces: [{ x: 5, y: 5, radio: 9 }]
   };
-  const sel = (casillas: string[], bordes: string[] = [], luces: string[] = []) => ({ casillas: new Set(casillas), bordes: new Set(bordes), luces: new Set(luces) });
+  const sel = (casillas: string[], bordes: string[] = [], luces: string[] = [], oscuras: string[] = []) => ({ casillas: new Set(casillas), bordes: new Set(bordes), luces: new Set(luces), oscuras: new Set(oscuras) });
 
   it("un valor si todo lo elegido lo comparte; null si hay varios", () => {
     expect(estiloComun(m, sel(["0,0", "1,0"], ["0,0,h"]))).toEqual({ color: "#ff0000", opacidad: 1, grosor: 4, radio: null });
@@ -118,6 +123,32 @@ describe("estilo común de lo seleccionado (como en Word)", () => {
     expect(mezcla).toEqual({ color: null, opacidad: null, grosor: null, radio: 9 });
     // Una casilla sin suelo no cuenta
     expect(estiloComun(m, sel(["9,9"])).color).toBeNull();
+  });
+
+  it("cada tipo elegido tiene su propio estilo: soloTipo deja solo ese tipo", () => {
+    const con: Mazmorra = { ...m, muros: [...(m.muros ?? []), { borde: { x: 2, y: 0, vertical: false }, color: [0, 0, 255, 255], grosor: 2, puerta: false }], oscuro: [[3, 0, 1, 1]] };
+    const todo = sel(["0,0", "1,0", "9,9"], ["0,0,h", "1,0,h", "2,0,h"], [claveCasilla(5, 5)], ["0,3", "1,3", "5,5"]);
+    expect([...soloTipo(con, todo, "suelo").casillas]).toEqual(["0,0", "1,0"]);
+    expect([...soloTipo(con, todo, "muros").bordes]).toEqual(["0,0,h", "1,0,h"]);
+    expect([...soloTipo(con, todo, "puertas").bordes]).toEqual(["2,0,h"]);
+    expect([...soloTipo(con, todo, "luces").luces]).toEqual(["5,5"]);
+    expect(estiloComun(con, soloTipo(con, todo, "puertas"))).toMatchObject({ color: "#0000ff", grosor: 2 });
+    // Un cambio sobre las puertas no toca el suelo ni los muros
+    const n = conEstilo(con, soloTipo(con, todo, "puertas"), { color: [0, 255, 0] });
+    expect(n.muros?.map((w) => hexDe(w.color))).toEqual(["#ff0000", "#ff0000", "#00ff00"]);
+    expect(densa(n.suelo).get("0,0")).toBe(empaquetar([255, 0, 0, 255]));
+    // Y la parte que va a Rust incluye las casillas oscuras que existen
+    expect(partesSeleccion(con, todo).oscuras).toEqual([[3, 0, 1, 1]]);
+  });
+
+  it("lo elegido se puede mover hasta el borde del mapa y la selección lo sigue", () => {
+    const r = { columnas: 10, filas: 8 };
+    const s = sel(["0,0", "1,0"], ["1,0,h"], [claveCasilla(5, 5)]);
+    expect(rangoDeMovimiento(m, r, s)).toEqual({ dxMin: 0, dxMax: 4, dyMin: 0, dyMax: 2 });
+    const movida = seleccionMovida(m, s, 2, 1);
+    expect([...movida.casillas]).toEqual(["2,1", "3,1"]);
+    expect([...movida.bordes]).toEqual(["3,1,h"]);
+    expect([...movida.luces]).toEqual(["7,6"]);
   });
 
   it("la opacidad es solo del suelo: la de un muro no cuenta", () => {

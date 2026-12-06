@@ -1066,11 +1066,53 @@ mod tests {
         assert_eq!((w.color, w.grosor, w.automatico), ([255, 0, 0, 255], 5, true));
         assert_eq!(maz.luces[0].radio, 9);
 
-        editar(&mut m, EdicionMazmorra::Borrar { casillas: rect(0, 0, 0, 0), bordes: vec![Borde { x: 1, y: 0, vertical: true }], luces: vec![Casilla { x: 0, y: 0 }], muro: MURO });
+        editar(&mut m, EdicionMazmorra::Borrar { casillas: rect(0, 0, 0, 0), oscuras: vec![], bordes: vec![Borde { x: 1, y: 0, vertical: true }], luces: vec![Casilla { x: 0, y: 0 }], muro: MURO });
         let maz = m.mazmorra.clone().unwrap();
         assert_eq!(contar(&maz.suelo), 1);
         assert!(maz.luces.is_empty());
         assert!(muro_en(&m, Borde { x: 1, y: 0, vertical: true }).is_none(), "el elegido se va aunque sea contorno nuevo");
+    }
+
+    #[test]
+    fn mover_lo_elegido_lleva_suelo_muros_luces_y_oscuridad() {
+        let mut m = mapa();
+        let rojo = [200, 0, 0, 255];
+        editar(&mut m, EdicionMazmorra::Suelo { casillas: rect(0, 0, 1, 0), color: Some(rojo), muro: MURO });
+        editar(&mut m, EdicionMazmorra::Oscuridad { casillas: rect(0, 0, 0, 0), oscuro: true });
+        editar(&mut m, EdicionMazmorra::Luces { casillas: vec![Casilla { x: 1, y: 0 }], radio: Some(7) });
+        let suelto = Borde { x: 5, y: 5, vertical: true };
+        editar(&mut m, EdicionMazmorra::Muros { bordes: vec![suelto], estilo: Some(MURO) });
+        editar(
+            &mut m,
+            EdicionMazmorra::Mover {
+                casillas: rect(0, 0, 1, 0),
+                oscuras: rect(0, 0, 0, 0),
+                bordes: vec![suelto],
+                luces: vec![Casilla { x: 1, y: 0 }],
+                dx: 3,
+                dy: 2,
+                muro: MURO,
+            },
+        );
+        let maz = m.mazmorra.clone().unwrap();
+        assert_eq!(casillas_de(&maz.suelo).collect::<Vec<_>>(), vec![(3, 2), (4, 2)]);
+        assert_eq!(densa(&maz.suelo)[&(2, 3)], empaquetar(rojo), "con su color");
+        assert_eq!(casillas_de(&maz.oscuro).collect::<Vec<_>>(), vec![(3, 2)]);
+        assert_eq!((maz.luces.len(), maz.luces[0].x, maz.luces[0].y, maz.luces[0].radio), (1, 4, 2, 7));
+        assert!(muro_en(&m, suelto).is_none() && muro_en(&m, Borde { x: 8, y: 7, vertical: true }).is_some());
+        // El contorno automático del suelo se fue con él y se rehízo en el sitio nuevo
+        assert!(muro_en(&m, Borde { x: 0, y: 0, vertical: false }).is_none());
+        assert!(muro_en(&m, Borde { x: 3, y: 2, vertical: false }).is_some_and(|w| w.automatico));
+        // Se sale del mapa: error
+        assert!(resolver(&m, &EdicionMazmorra::Mover { casillas: rect(3, 2, 4, 2), oscuras: vec![], bordes: vec![], luces: vec![], dx: 20, dy: 0, muro: MURO }).is_err());
+    }
+
+    #[test]
+    fn borrar_tambien_quita_las_casillas_oscuras_elegidas() {
+        let mut m = mapa();
+        editar(&mut m, EdicionMazmorra::Oscuridad { casillas: rect(0, 0, 2, 0), oscuro: true });
+        editar(&mut m, EdicionMazmorra::Borrar { casillas: vec![], oscuras: rect(1, 0, 1, 0), bordes: vec![], luces: vec![], muro: MURO });
+        assert_eq!(casillas_de(&m.mazmorra.as_ref().unwrap().oscuro).collect::<Vec<_>>(), vec![(0, 0), (2, 0)]);
     }
 
     #[test]

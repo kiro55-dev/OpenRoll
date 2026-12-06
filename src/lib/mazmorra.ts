@@ -123,7 +123,8 @@ export type EdicionMazmorra =
   | { Inicial: { casillas: Capa; visible: boolean } }
   | { Luces: { casillas: Casilla[]; radio: number | null } }
   | { Estilo: { casillas: Capa; bordes: Borde[]; luces: Casilla[]; cambio: CambioEstilo } }
-  | { Borrar: { casillas: Capa; bordes: Borde[]; luces: Casilla[]; muro: EstiloMuro } }
+  | { Borrar: { casillas: Capa; oscuras: Capa; bordes: Borde[]; luces: Casilla[]; muro: EstiloMuro } }
+  | { Mover: { casillas: Capa; oscuras: Capa; bordes: Borde[]; luces: Casilla[]; dx: number; dy: number; muro: EstiloMuro } }
   | { OcultarFuera: boolean }
   | "OlvidarExplorado";
 
@@ -401,11 +402,13 @@ export interface SeleccionMazmorra {
   bordes: ReadonlySet<string>;
   /** Claves «x,y» de luces. */
   luces: ReadonlySet<string>;
+  /** Claves «x,y» de casillas oscuras. */
+  oscuras: ReadonlySet<string>;
 }
 
-export const seleccionVacia = (): SeleccionMazmorra => ({ casillas: new Set(), bordes: new Set(), luces: new Set() });
+export const seleccionVacia = (): SeleccionMazmorra => ({ casillas: new Set(), bordes: new Set(), luces: new Set(), oscuras: new Set() });
 
-export const haySeleccion = (s: SeleccionMazmorra) => s.casillas.size + s.bordes.size + s.luces.size > 0;
+export const haySeleccion = (s: SeleccionMazmorra) => s.casillas.size + s.bordes.size + s.luces.size + s.oscuras.size > 0;
 
 /** Lo que tienen en común los elementos seleccionados: cada campo es `null` si hay varios valores distintos o ninguno. */
 export interface EstiloComun {
@@ -469,14 +472,74 @@ export function conEstilo(m: Mazmorra, s: SeleccionMazmorra, cambio: CambioEstil
   return nueva;
 }
 
+/** Los tipos de cosa que tienen estilo propio (el panel de una selección enseña uno por cada tipo elegido). */
+export type TipoEstilo = "suelo" | "muros" | "puertas" | "luces";
+
+/** De la selección, solo lo que existe de ese tipo (así un cambio de estilo toca solo ese tipo). */
+export function soloTipo(m: Mazmorra | null | undefined, s: SeleccionMazmorra, tipo: TipoEstilo): SeleccionMazmorra {
+  const vacia = seleccionVacia();
+  if (tipo === "suelo") {
+    const suelo = densa(m?.suelo);
+    return { ...vacia, casillas: new Set([...s.casillas].filter((k) => suelo.has(k))) };
+  }
+  if (tipo === "luces") {
+    const hay = new Set((m?.luces ?? []).map((l) => claveCasilla(l.x, l.y)));
+    return { ...vacia, luces: new Set([...s.luces].filter((k) => hay.has(k))) };
+  }
+  const puertas = tipo === "puertas";
+  const bordes = (m?.muros ?? []).filter((w) => s.bordes.has(claveBorde(w.borde)) && (w.puerta != null) === puertas).map((w) => claveBorde(w.borde));
+  return { ...vacia, bordes: new Set(bordes) };
+}
+
 /** Lo que hay de verdad de la selección en la mazmorra, para mandarlo a Rust. */
-export function partesSeleccion(m: Mazmorra | null | undefined, s: SeleccionMazmorra): { casillas: Capa; bordes: Borde[]; luces: Casilla[] } {
+export function partesSeleccion(
+  m: Mazmorra | null | undefined,
+  s: SeleccionMazmorra
+): { casillas: Capa; oscuras: Capa; bordes: Borde[]; luces: Casilla[] } {
   const suelo = densa(m?.suelo);
-  const casillas = [...s.casillas].filter((k) => suelo.has(k)).map((k) => k.split(",").map(Number) as [number, number]);
+  const oscuro = densa(m?.oscuro);
+  const celdas = (claves: Iterable<string>, en: Map<string, number>) =>
+    [...claves].filter((k) => en.has(k)).map((k) => k.split(",").map(Number) as [number, number]);
   return {
-    casillas: capaDeCasillas(casillas),
+    casillas: capaDeCasillas(celdas(s.casillas, suelo)),
+    oscuras: capaDeCasillas(celdas(s.oscuras, oscuro)),
     bordes: (m?.muros ?? []).filter((w) => s.bordes.has(claveBorde(w.borde))).map((w) => w.borde),
     luces: (m?.luces ?? []).filter((l) => s.luces.has(claveCasilla(l.x, l.y))).map((l) => ({ x: l.x, y: l.y }))
+  };
+}
+
+/** Cuánto se puede mover lo elegido sin salirse del mapa: `dx` en `[dxMin, dxMax]`, `dy` en `[dyMin, dyMax]`. */
+export function rangoDeMovimiento(m: Mazmorra | null | undefined, r: Pick<RejillaTablero, "columnas" | "filas">, s: SeleccionMazmorra) {
+  const rango = { dxMin: -Infinity, dxMax: Infinity, dyMin: -Infinity, dyMax: Infinity };
+  const punto = (x: number, y: number, maxX: number, maxY: number) => {
+    rango.dxMin = Math.max(rango.dxMin, 0 - x);
+    rango.dxMax = Math.min(rango.dxMax, maxX - x);
+    rango.dyMin = Math.max(rango.dyMin, 0 - y);
+    rango.dyMax = Math.min(rango.dyMax, maxY - y);
+  };
+  const parte = partesSeleccion(m, s);
+  for (const [x, y] of [...casillasDeCapa(parte.casillas), ...casillasDeCapa(parte.oscuras)]) punto(x, y, r.columnas - 1, r.filas - 1);
+  for (const l of parte.luces) punto(l.x, l.y, r.columnas - 1, r.filas - 1);
+  for (const b of parte.bordes) punto(b.x, b.y, b.vertical ? r.columnas : r.columnas - 1, b.vertical ? r.filas - 1 : r.filas);
+  return rango;
+}
+
+/** Las casillas `[x, y]` que cubre una capa. */
+export function casillasDeCapa(capa: Capa): [number, number][] {
+  const out: [number, number][] = [];
+  for (const [y, x0, x1] of capa) for (let x = x0; x <= x1; x++) out.push([x, y]);
+  return out;
+}
+
+/** La selección tras mover lo elegido `(dx, dy)` casillas (para que siga elegido en su sitio nuevo). */
+export function seleccionMovida(m: Mazmorra | null | undefined, s: SeleccionMazmorra, dx: number, dy: number): SeleccionMazmorra {
+  const parte = partesSeleccion(m, s);
+  const claves = (celdas: [number, number][]) => new Set(celdas.map(([x, y]) => claveCasilla(x + dx, y + dy)));
+  return {
+    casillas: claves(casillasDeCapa(parte.casillas)),
+    oscuras: claves(casillasDeCapa(parte.oscuras)),
+    luces: claves(parte.luces.map((l) => [l.x, l.y] as [number, number])),
+    bordes: new Set(parte.bordes.map((b) => claveBorde({ x: b.x + dx, y: b.y + dy, vertical: b.vertical })))
   };
 }
 

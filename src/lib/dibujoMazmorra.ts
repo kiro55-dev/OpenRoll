@@ -185,7 +185,7 @@ export function dibujarMazmorra(ctx: CanvasRenderingContext2D, cam: Camara, r: R
     ctx.fillStyle = "rgba(56, 189, 248, 0.3)";
     ctx.strokeStyle = "rgba(125, 211, 252, 0.95)";
     ctx.lineWidth = 1;
-    for (const k of s.casillas) {
+    for (const k of [...s.casillas, ...s.oscuras]) {
       const [x, y] = k.split(",").map(Number);
       ctx.fillRect(px(x), py(y), px(x + 1) - px(x), py(y + 1) - py(y));
     }
@@ -224,6 +224,13 @@ export function dibujarMazmorra(ctx: CanvasRenderingContext2D, cam: Camara, r: R
       trazarBorde(ctx, cam, r, b, b.vertical ? d : 0, b.vertical ? 0 : d);
     }
     ctx.stroke();
+    // Luces que se arrastran: su círculo en el sitio nuevo
+    for (const [x, y] of t.luces ?? []) {
+      ctx.beginPath();
+      ctx.arc((px(x) + px(x + 1)) / 2, (py(y) + py(y + 1)) / 2, Math.min(r.anchoCasilla, r.altoCasilla) * cam.zoom * 0.42, 0, Math.PI * 2);
+      ctx.lineWidth = 3;
+      ctx.stroke();
+    }
     if (t.rect) {
       const x0 = Math.min(t.rect.desde.x, t.rect.hasta.x);
       const y0 = Math.min(t.rect.desde.y, t.rect.hasta.y);
