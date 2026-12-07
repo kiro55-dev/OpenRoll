@@ -105,6 +105,20 @@ describe("geometría de los decorados", () => {
     expect([g.ancho, g.alto, g.rotacion]).toEqual([4, 1, 90]);
   });
 
+  it("arrastrar un lado o una esquina al otro lado de la imagen la da la vuelta (espejo) en vez de quedarse en 1 px", () => {
+    const d = deco(); // de (50, 75) a (150, 125)
+    // El lado derecho hasta pasar el izquierdo (x = 50): ahora ocupa de 0 a 50, con espejo horizontal
+    const lado = escalarLadoDecorado(d, r, 1, { x: 0, y: 100 }, false);
+    expect([lado.ancho, lado.alto, lado.x, lado.espejo_x, !!lado.espejo_y]).toEqual([1, 1, 0.5, true, false]);
+    // Sin cruzar, sigue en espejo; cruzando otra vez (a la izquierda del lado fijo, x = 0), deja de estarlo
+    expect(escalarLadoDecorado(lado, r, 1, { x: 200, y: 100 }, false).espejo_x).toBe(true);
+    expect(escalarLadoDecorado(lado, r, 1, { x: -50, y: 100 }, false).espejo_x).toBe(false);
+    // Esquina de abajo a la derecha pasando la de arriba a la izquierda: espejo en los dos ejes
+    const esq = escalarDecorado(d, r, 2, { x: 0, y: 25 }, true);
+    expect([esq.ancho, esq.alto, esq.espejo_x, esq.espejo_y]).toEqual([1, 1, true, true]);
+    expect(esquinasDecorado(esq, r)[2]).toEqual({ x: 50, y: 75 });
+  });
+
   it("el asa de giro está encima y girar apunta hacia el puntero (Mayús: de 15 en 15°)", () => {
     const d = deco();
     const asa = asaDeGiro(d, r, 20);

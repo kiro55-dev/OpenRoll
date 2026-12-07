@@ -240,7 +240,7 @@ mod tests {
         crear(&d, "imagenes/bb.webp");
         let mut est = EstadoPartida::default();
         est.mapas = vec![mapa(1, 1, None)];
-        let deco = Decorado { id: 1, ruta: "imagenes/dd.webp".into(), x: 1.0, y: 1.0, ancho: 1.0, alto: 1.0, rotacion: 0.0, opacidad: 255, orden: 0 };
+        let deco = Decorado { id: 1, ruta: "imagenes/dd.webp".into(), x: 1.0, y: 1.0, ancho: 1.0, alto: 1.0, rotacion: 0.0, opacidad: 255, espejo_x: false, espejo_y: false, orden: 0 };
         let poner = CambiosMazmorra { decorados_poner: vec![deco], ..Default::default() };
         aplicar(&d, &mut est, DeltaPartida::MazmorraCambiada { id_mapa: 1, cambios: poner });
         aplicar(&d, &mut est, DeltaPartida::DecoracionAnadida(Decoracion { id: 1, nombre: "b".into(), ruta: "imagenes/bb.webp".into(), ancho: 10, alto: 10 }));

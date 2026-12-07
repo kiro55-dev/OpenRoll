@@ -388,6 +388,7 @@ export function dibujarMazmorraEn(
     ctx.globalAlpha = d.opacidad / 255;
     ctx.translate(cam.x + cx * cam.zoom, cam.y + cy * cam.zoom);
     ctx.rotate((rot * Math.PI) / 180);
+    ctx.scale(d.espejo_x ? -1 : 1, d.espejo_y ? -1 : 1);
     ctx.drawImage(img, (-w / 2) * cam.zoom, (-h / 2) * cam.zoom, w * cam.zoom, h * cam.zoom);
     ctx.restore();
   }

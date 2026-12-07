@@ -670,7 +670,7 @@ mod tests {
     #[test]
     fn a_los_jugadores_solo_les_llegan_los_decorados_de_lo_visto() {
         use crate::tablero_general::mazmorra::Decorado;
-        let deco = |id, x, y| Decorado { id, ruta: "imagenes/a.webp".into(), x, y, ancho: 1.0, alto: 1.0, rotacion: 0.0, opacidad: 255, orden: 0 };
+        let deco = |id, x, y| Decorado { id, ruta: "imagenes/a.webp".into(), x, y, ancho: 1.0, alto: 1.0, rotacion: 0.0, opacidad: 255, espejo_x: false, espejo_y: false, orden: 0 };
         // Suelo en x 0..9 con una pared en x = 5: la ficha en (2, 3) no ve la sala de la derecha
         let muros = (0..8).map(|y| muro(5, y, true)).collect();
         let m = Mazmorra {

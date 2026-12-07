@@ -10,7 +10,9 @@
 </script>
 
 <!-- Cualquier clic fuera (o sobre una opción, tras ejecutarla) cierra el menú -->
-<svelte:window onclick={onCerrar} />
+<!-- Un clic derecho en cualquier sitio también lo cierra (en la fase de captura, antes de que el sitio pulsado abra el suyo: así nunca hay
+     dos menús, p. ej. el de una zona y el de un mapa) -->
+<svelte:window onclick={onCerrar} oncontextmenucapture={onCerrar} />
 
 <div class="menu-contextual" style="top: {y}px; left: {x}px;">
   {#each opciones as o}

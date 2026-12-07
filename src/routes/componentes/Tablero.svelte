@@ -779,7 +779,7 @@
     if (creador && !modoCreador.ver.decorados) return [];
     return ordenDeDibujo(mazmorraVista?.decorados ?? []).map((d) => {
       const { cx, cy, w, h, rot } = decoradoEnPx(d, casillas);
-      return { id: d.id, src: urlDeImagen(d.ruta), x: cx - w / 2, y: cy - h / 2, w, h, rot, opacidad: d.opacidad / 255 };
+      return { id: d.id, src: urlDeImagen(d.ruta), x: cx - w / 2, y: cy - h / 2, w, h, rot, sx: d.espejo_x ? -1 : 1, sy: d.espejo_y ? -1 : 1, opacidad: d.opacidad / 255 };
     });
   });
   // Las asas de los decorados miden lo mismo en pantalla a cualquier zoom
@@ -1237,7 +1237,7 @@
         <img
           class="decorado" alt="" draggable="false" src={d.src}
           style:left="{d.x}px" style:top="{d.y}px" style:width="{d.w}px" style:height="{d.h}px"
-          style:transform="rotate({d.rot}deg)" style:opacity={d.opacidad}
+          style:transform="rotate({d.rot}deg) scale({d.sx}, {d.sy})" style:opacity={d.opacidad}
         />
       {/each}
     </div>

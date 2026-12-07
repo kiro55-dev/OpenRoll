@@ -55,6 +55,9 @@ export interface Decorado {
   rotacion: number;
   opacidad: number;
   orden: number;
+  /** Vuelta como un espejo, en los ejes del propio decorado (ya girado): izquierda-derecha / arriba-abajo. */
+  espejo_x?: boolean;
+  espejo_y?: boolean;
 }
 
 export const MAX_LADO_DECORADO = 100;
@@ -692,6 +695,11 @@ function desdePx(d: Decorado, r: RejillaPx, cx: number, cy: number, w: number, h
   return { ...d, x: Math.round((cx / r.anchoCasilla) * 1000) / 1000, y: Math.round((cy / r.altoCasilla) * 1000) / 1000, ancho: lado(w / r.anchoCasilla), alto: lado(h / r.altoCasilla), rotacion: normalizarGiro(rot) };
 }
 
+/** `nuevo` con los espejos de `original` cambiados donde se pide (dar la vuelta dos veces lo deja como estaba). */
+function conEspejo(nuevo: Decorado, original: Decorado, cambiaX: boolean, cambiaY: boolean): Decorado {
+  return { ...nuevo, espejo_x: !!original.espejo_x !== cambiaX, espejo_y: !!original.espejo_y !== cambiaY };
+}
+
 /**
  * El decorado al arrastrar su esquina `esquina` (0..3 en el sentido del reloj desde arriba a la izquierda, como `esquinasDecorado`)
  * hasta `p` (px del mapa): la esquina opuesta se queda quieta. Con `libre` cambian ancho y alto por separado; si no, conserva su
@@ -709,17 +717,21 @@ export function escalarDecorado(d: Decorado, r: RejillaPx, esquina: number, p: {
   // Hacia dónde crece desde la esquina fija (la esquina arrastrada está a su derecha/abajo o a su izquierda/arriba)
   const sx = esquina === 1 || esquina === 2 ? 1 : -1;
   const sy = esquina >= 2 ? 1 : -1;
-  let nw = Math.max(1, vx * sx);
-  let nh = Math.max(1, vy * sy);
+  // Si el puntero pasa al otro lado de la esquina fija, la imagen se da la vuelta (espejo) y crece hacia allí
+  const dirx = Math.abs(vx) < 1 ? sx : Math.sign(vx);
+  const diry = Math.abs(vy) < 1 ? sy : Math.sign(vy);
+  let nw = Math.max(1, Math.abs(vx));
+  let nh = Math.max(1, Math.abs(vy));
   if (!libre) {
     const k = Math.max(nw / w, nh / h);
     nw = w * k;
     nh = h * k;
   }
   // El centro nuevo: a medio camino de la esquina fija hacia la arrastrada
-  const lx = (sx * nw) / 2;
-  const ly = (sy * nh) / 2;
-  return desdePx(d, r, fija.x + lx * c - ly * s, fija.y + lx * s + ly * c, nw, nh, rot);
+  const lx = (dirx * nw) / 2;
+  const ly = (diry * nh) / 2;
+  const nuevo = desdePx(d, r, fija.x + lx * c - ly * s, fija.y + lx * s + ly * c, nw, nh, rot);
+  return conEspejo(nuevo, d, dirx !== sx, diry !== sy);
 }
 
 /** Los puntos medios de los cuatro lados (px del mapa): arriba, derecha, abajo, izquierda. */
@@ -749,9 +761,13 @@ export function escalarLadoDecorado(d: Decorado, r: RejillaPx, lado: number, p: 
   // Eje del lado (hacia la derecha o hacia abajo del decorado) y hacia dónde crece desde el lado fijo
   const [ux, uy] = horizontal ? [c, s] : [-s, c];
   const signo = lado === 1 || lado === 2 ? 1 : -1;
-  const n = Math.max(1, signo * ((p.x - fijo.x) * ux + (p.y - fijo.y) * uy));
+  const punto = (p.x - fijo.x) * ux + (p.y - fijo.y) * uy;
+  // Al pasar al otro lado del lado fijo, la imagen se da la vuelta (espejo) en ese eje y crece hacia allí
+  const dir = Math.abs(punto) < 1 ? signo : Math.sign(punto);
+  const n = Math.max(1, Math.abs(punto));
   const [nw, nh] = horizontal ? [n, mantener ? (h * n) / w : h] : [mantener ? (w * n) / h : w, n];
-  return desdePx(d, r, fijo.x + signo * (n / 2) * ux, fijo.y + signo * (n / 2) * uy, nw, nh, rot);
+  const nuevo = desdePx(d, r, fijo.x + dir * (n / 2) * ux, fijo.y + dir * (n / 2) * uy, nw, nh, rot);
+  return conEspejo(nuevo, d, horizontal && dir !== signo, !horizontal && dir !== signo);
 }
 
 /** El decorado girado para que su asa de giro (encima, en el centro de su lado de arriba) apunte a `p`. Con `pasos`, de 15 en 15°. */

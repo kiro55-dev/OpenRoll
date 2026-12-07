@@ -201,6 +201,12 @@ pub struct Decorado {
     /// Se dibujan por `(orden, id)`: más alto, más arriba.
     #[serde(default)]
     pub orden: i32,
+    /// Vuelta como un espejo, en los ejes del propio decorado (ya girado): izquierda-derecha / arriba-abajo. Sale de arrastrar un lado o
+    /// una esquina «hacia el otro lado» de la imagen.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub espejo_x: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub espejo_y: bool,
 }
 
 fn opacidad_entera() -> u8 {
@@ -275,6 +281,8 @@ fn decorado_limpio(r: Rejilla, d: &Decorado) -> Result<Decorado, String> {
         rotacion,
         opacidad: d.opacidad,
         orden: d.orden,
+        espejo_x: d.espejo_x,
+        espejo_y: d.espejo_y,
     })
 }
 
@@ -1657,7 +1665,7 @@ mod tests {
     }
 
     fn decorado(id: u32, x: f32, y: f32) -> Decorado {
-        Decorado { id, ruta: "imagenes/abc.webp".into(), x, y, ancho: 2.0, alto: 1.0, rotacion: 0.0, opacidad: 255, orden: 0 }
+        Decorado { id, ruta: "imagenes/abc.webp".into(), x, y, ancho: 2.0, alto: 1.0, rotacion: 0.0, opacidad: 255, espejo_x: false, espejo_y: false, orden: 0 }
     }
 
     fn decorados(m: &Mapa) -> Vec<Decorado> {

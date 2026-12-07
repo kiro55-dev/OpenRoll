@@ -97,7 +97,7 @@ export const ACCIONES: { id: "deshacer" | "rehacer"; nombre: string; ayuda: stri
 ];
 
 export const HERRAMIENTAS: { id: Herramienta; icono: string; nombre: string; ayuda: string }[] = [
-  { id: "seleccion", icono: "⬚", nombre: "Selección", ayuda: "\nClic izq: seleccionar el área.\nClic der: arrastrar lo seleccionado\nSuprimir: Borra lo seleccionado\nCtrl + C / Ctrl + V: copiar y pegar lo seleccionado (se pega bajo el puntero)" },
+  { id: "seleccion", icono: "⬚", nombre: "Selección", ayuda: "\nClic izq: seleccionar el área (con un decorado elegido, sus asas cambian el tamaño y el giro).\nClic der: arrastrar lo seleccionado\nSuprimir: Borra lo seleccionado\nCtrl + C / Ctrl + V: copiar y pegar lo seleccionado (se pega bajo el puntero)" },
   { id: "suelo", icono: "▦", nombre: "Suelo", ayuda: "\nClic izq: Crear casillas pertenecientes a la mazmorra\nClic der: quita las áreas sobre las que pulses\nCtrl + clic izq-der: Se aplica en un área rectangular la acción\nShift + clic izq-der: Se aplica en una línea la acción" },
   { id: "muros", icono: "▌", nombre: "Muros", ayuda: "\nClic izq: poner un muro\nClic der: quitar un muro\nCtrl + clic izq-der: Se aplica en un área rectangular la acción\nShift + clic izq-der: Se aplica en una línea la acción" },
   { id: "puertas", icono: "🚪", nombre: "Puertas", ayuda: "\nClic izq: crea una puerta (varias seguidas son una sola)\nClic izq sobre una puerta ya creada: pone candado\nClic der: las borra o lo deja como un muro" },
@@ -291,6 +291,8 @@ class ModoCreador {
     if (!this.activo || (boton !== 0 && boton !== 2) || this.#trazo || this.#gesto) return false;
     const h = this.herramienta;
     if (h === "decorado") return this.#presionarDecorado(p, r, boton, ctrl);
+    // Con Selección, las asas del decorado elegido también valen
+    if (h === "seleccion" && boton === 0 && !ctrl && this.#empezarEnAsa(p, r)) return true;
     if (h === "seleccion" && boton === 2) {
       // Clic derecho sobre algo seleccionado: se arrastra la selección
       if (!this.#sobreLoSeleccionado(p, r)) return false;
@@ -594,6 +596,30 @@ class ModoCreador {
     return 26 / Math.max(0.05, this.zoom);
   }
 
+  /** Las asas (giro, esquinas y lados) del decorado elegido, si hay uno solo: si `p` cae en una, empieza ese gesto. */
+  #empezarEnAsa(p: Punto, r: RejillaTablero): boolean {
+    if (this.seleccion.decorados.size !== 1) return false;
+    const [solo] = (this.guardada?.decorados ?? []).filter((d) => this.seleccion.decorados.has(d.id));
+    if (!solo) return false;
+    const tol = this.#tolerancia;
+    const giro = asaDeGiro(solo, r, this.separacionAsa);
+    if (Math.hypot(p.x - giro.x, p.y - giro.y) <= tol) {
+      this.#gesto = { tipo: "girar", original: solo, inicio: p, enviando: false };
+      return true;
+    }
+    const esquina = esquinasDecorado(solo, r).findIndex((e) => Math.hypot(p.x - e.x, p.y - e.y) <= tol);
+    if (esquina >= 0) {
+      this.#gesto = { tipo: "escalar", original: solo, esquina, inicio: p, enviando: false };
+      return true;
+    }
+    const lado = ladosDecorado(solo, r).findIndex((e) => Math.hypot(p.x - e.x, p.y - e.y) <= tol);
+    if (lado >= 0) {
+      this.#gesto = { tipo: "lado", original: solo, lado, inicio: p, enviando: false };
+      return true;
+    }
+    return false;
+  }
+
   #presionarDecorado(p: Punto, r: RejillaTablero, boton: number, ctrl: boolean): boolean {
     const m = this.guardada;
     if (boton === 2) {
@@ -601,26 +627,7 @@ class ModoCreador {
       if (decoraciones.armada) decoraciones.armar(null);
       return true;
     }
-    // Las asas del decorado elegido (solo con uno)
-    const [solo] = this.seleccion.decorados.size === 1 ? (m?.decorados ?? []).filter((d) => this.seleccion.decorados.has(d.id)) : [];
-    if (solo && !ctrl) {
-      const tol = this.#tolerancia;
-      const giro = asaDeGiro(solo, r, this.separacionAsa);
-      if (Math.hypot(p.x - giro.x, p.y - giro.y) <= tol) {
-        this.#gesto = { tipo: "girar", original: solo, inicio: p, enviando: false };
-        return true;
-      }
-      const esquina = esquinasDecorado(solo, r).findIndex((e) => Math.hypot(p.x - e.x, p.y - e.y) <= tol);
-      if (esquina >= 0) {
-        this.#gesto = { tipo: "escalar", original: solo, esquina, inicio: p, enviando: false };
-        return true;
-      }
-      const lado = ladosDecorado(solo, r).findIndex((e) => Math.hypot(p.x - e.x, p.y - e.y) <= tol);
-      if (lado >= 0) {
-        this.#gesto = { tipo: "lado", original: solo, lado, inicio: p, enviando: false };
-        return true;
-      }
-    }
+    if (!ctrl && this.#empezarEnAsa(p, r)) return true;
     const d = decoradoEnPunto(m, r, p.x, p.y);
     if (d) {
       if (ctrl) {
@@ -826,7 +833,7 @@ class ModoCreador {
 
   /** Lo que el tablero dibuja de los decorados elegidos: su contorno y, con uno solo y la herramienta Decorado, sus asas. */
   get marcasDecorados(): { ids: ReadonlySet<number>; asas: boolean } {
-    return { ids: this.seleccion.decorados, asas: this.herramienta === "decorado" && this.seleccion.decorados.size === 1 };
+    return { ids: this.seleccion.decorados, asas: (this.herramienta === "decorado" || this.herramienta === "seleccion") && this.seleccion.decorados.size === 1 };
   }
 
   /** Ctrl+Z: deshace la última edición de la mazmorra. La selección se suelta (podría apuntar a lo que ya no está). */

@@ -2555,7 +2555,7 @@ mod tests_partidas {
         image::RgbaImage::from_pixel(30, 20, image::Rgba([200, 10, 10, 128])).save(&png).unwrap();
         let banco = crate::tablero_general::decoraciones::importar_en(&origen, 1, &[png], &|_| {});
         let ruta = banco[0].decoracion.clone().unwrap().ruta;
-        let deco = |x: f32, ruta: &str| Decorado { id: 0, ruta: ruta.into(), x, y: 2.0, ancho: 1.5, alto: 1.0, rotacion: 30.0, opacidad: 200, orden: 0 };
+        let deco = |x: f32, ruta: &str| Decorado { id: 0, ruta: ruta.into(), x, y: 2.0, ancho: 1.5, alto: 1.0, rotacion: 30.0, opacidad: 200, orden: 0, espejo_x: false, espejo_y: false };
         let poner = EdicionMazmorra::Decorados { poner: vec![deco(1.0, &ruta), deco(3.0, &ruta)] };
         editar_mazmorra_en(1, &poner, &origen).unwrap();
         // Una imagen que no existe no se puede poner desde el editor…
