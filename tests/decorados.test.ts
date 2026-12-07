@@ -4,6 +4,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   asaDeGiro,
   conDecorados,
+  copiarSeleccion,
+  desplazamientoParaPegar,
+  seleccionDePegado,
   decoradoEnPunto,
   decoradosEnRectangulo,
   decoradosMovidos,
@@ -145,7 +148,11 @@ describe("stores con el backend falso", () => {
       invoke: async (cmd: string, args: Record<string, unknown> = {}) => {
         llamadas.push({ cmd, args });
         if (cmd === "editar_mazmorra") {
-          const ed = args.edicion as { Decorados?: { poner: Decorado[] } };
+          const ed = args.edicion as { Decorados?: { poner: Decorado[] }; Pegar?: { decorados: Decorado[]; dx: number; dy: number } };
+          for (const d of ed.Pegar?.decorados ?? []) {
+            const id = Math.max(0, ...(mazmorraGuardada.decorados ?? []).map((x) => x.id)) + 1;
+            mazmorraGuardada = { ...mazmorraGuardada, decorados: [...(mazmorraGuardada.decorados ?? []), { ...d, id, x: d.x + ed.Pegar!.dx, y: d.y + ed.Pegar!.dy }] };
+          }
           for (const d of ed.Decorados?.poner ?? []) {
             const ds = (mazmorraGuardada.decorados ?? []).filter((x) => x.id !== d.id);
             const id = d.id || Math.max(0, ...ds.map((x) => x.id)) + 1;
@@ -239,6 +246,25 @@ describe("stores con el backend falso", () => {
     expect(decoraciones.armada).toBeNull();
   });
 
+  it("copiar y pegar manda UNA edición Pegar desplazada bajo el puntero y deja lo pegado elegido", async () => {
+    const { modoCreador } = await cargar();
+    // Sin nada elegido no se copia nada
+    expect(modoCreador.copiar()).toBe(false);
+    modoCreador.presionar({ x: 100, y: 100 }, r, 0, false);
+    await modoCreador.soltar({ x: 100, y: 100 }, r);
+    expect(modoCreador.copiar()).toBe(true);
+    modoCreador.punteroMapa = { x: 375, y: 325 }; // casilla (7, 6)
+    await modoCreador.pegar(r);
+    const e = ediciones().at(-1) as { Pegar: { decorados: Decorado[]; dx: number; dy: number } };
+    expect(ediciones()).toHaveLength(1);
+    // El decorado estaba en (2, 2): su centro (casilla 2, 2) pasa a la casilla (7, 6)
+    expect([e.Pegar.dx, e.Pegar.dy]).toEqual([5, 4]);
+    expect(e.Pegar.decorados.map((d) => d.id)).toEqual([7]);
+    // Con otra herramienta no se pega
+    modoCreador.elegir("suelo");
+    expect(await modoCreador.pegar(r)).toBe(false);
+  });
+
   it("importar muchas: «Procesando…» por cada una y aparecen al terminar; un fallo se informa", async () => {
     const { decoraciones } = await cargar();
     await decoraciones.cargar();
@@ -249,5 +275,56 @@ describe("stores con el backend falso", () => {
     expect(r.fallos).toEqual(["nota: formato no admitido", "roto: no es una imagen"]);
     expect(decoraciones.pendientes).toEqual([]);
     expect(decoraciones.lista.map((d) => d.id)).toEqual([1, 10, 12]);
+  });
+});
+
+describe("copiar y pegar", () => {
+  const seleccion = (o: Partial<Record<"casillas" | "bordes" | "luces" | "oscuras" | "decorados", (string | number)[]>>) => ({
+    casillas: new Set((o.casillas ?? []) as string[]),
+    bordes: new Set((o.bordes ?? []) as string[]),
+    luces: new Set((o.luces ?? []) as string[]),
+    oscuras: new Set((o.oscuras ?? []) as string[]),
+    decorados: new Set((o.decorados ?? []) as number[])
+  });
+  const m = {
+    suelo: [[1, 1, 2, 7]],
+    inicial: [[1, 1, 1, 1]],
+    oscuro: [],
+    explorado: [],
+    muros: [{ borde: { x: 1, y: 1, vertical: false }, color: [0, 0, 0, 255], grosor: 3, puerta: false }],
+    luces: [{ x: 2, y: 1, radio: 5 }],
+    decorados: [deco({ id: 4, x: 1.5, y: 1.5 }), deco({ id: 5, x: 8, y: 6 })],
+    ocultar_fuera: false
+  } as unknown as Mazmorra;
+
+  it("copia los datos de lo elegido (color, estilo de muros, radio, decorados), no los ids", () => {
+    const c = copiarSeleccion(m, seleccion({ casillas: ["1,1", "2,1", "9,9"], bordes: ["1,1,h"], luces: ["2,1"], decorados: [4] }));
+    expect(c.suelo).toEqual([[1, 1, 2, 7]]);
+    expect(c.inicial).toEqual([[1, 1, 1, 1]]);
+    expect(c.muros).toHaveLength(1);
+    expect(c.luces).toEqual([{ x: 2, y: 1, radio: 5 }]);
+    expect(c.decorados.map((d) => d.id)).toEqual([4]);
+  });
+
+  it("el centro de lo copiado cae en la casilla del puntero; sin puntero, una casilla abajo a la derecha", () => {
+    const c = copiarSeleccion(m, seleccion({ casillas: ["1,1", "2,1"] }));
+    expect(desplazamientoParaPegar(c, r, { x: 6, y: 4 })).toEqual({ dx: 4, dy: 3 });
+    expect(desplazamientoParaPegar(c, r, null)).toEqual({ dx: 1, dy: 1 });
+  });
+
+  it("se recorta para no salir del mapa y es null si no cabe", () => {
+    const c = copiarSeleccion(m, seleccion({ casillas: ["1,1", "2,1"], decorados: [5] }));
+    // El decorado del (8, 6): como mucho 2 a la derecha y 2 abajo (el mapa tiene 10 × 8)
+    expect(desplazamientoParaPegar(c, r, { x: 9, y: 7 })).toEqual({ dx: 2, dy: 2 });
+    expect(desplazamientoParaPegar(c, r, { x: 0, y: 0 })).toEqual({ dx: -1, dy: -1 });
+    expect(desplazamientoParaPegar(c, rejillaDe(100, 100, 50), null)).toBeNull();
+  });
+
+  it("lo pegado queda elegido en su sitio nuevo", () => {
+    const c = copiarSeleccion(m, seleccion({ casillas: ["1,1", "2,1"], bordes: ["1,1,h"], luces: ["2,1"] }));
+    const s = seleccionDePegado(c, 3, 2);
+    expect([...s.casillas]).toEqual(["4,3", "5,3"]);
+    expect([...s.bordes]).toEqual(["4,3,h"]);
+    expect([...s.luces]).toEqual(["5,3"]);
   });
 });

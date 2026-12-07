@@ -375,6 +375,26 @@ pub enum EdicionMazmorra {
     /// Mueve lo seleccionado `dx`, `dy` casillas (con su color, grosor, radio…). Los muros automáticos del suelo se recalculan
     /// (con `muro`); si algo cayera fuera del mapa es un error.
     Mover { casillas: Capa, oscuras: Capa, bordes: Vec<Borde>, luces: Vec<Casilla>, dx: i32, dy: i32, muro: EstiloMuro, #[serde(default)] decorados: Vec<u32> },
+    /// Pega lo copiado (los DATOS, no ids: vale entre mapas) desplazado `dx`, `dy` casillas: suelo con su color (los muros automáticos se
+    /// recalculan con `muro`), zona inicial (solo sobre suelo), casillas oscuras, muros y puertas, luces y decorados (con ids nuevos).
+    /// Si algo cayera fuera del mapa es un error.
+    Pegar {
+        #[serde(default)]
+        suelo: Capa,
+        #[serde(default)]
+        inicial: Capa,
+        #[serde(default)]
+        oscuras: Capa,
+        #[serde(default)]
+        muros: Vec<Muro>,
+        #[serde(default)]
+        luces: Vec<Luz>,
+        #[serde(default)]
+        decorados: Vec<Decorado>,
+        dx: i32,
+        dy: i32,
+        muro: EstiloMuro,
+    },
     /// Pone decorados o cambia los que ya hay (por id; `id: 0` = uno nuevo, Rust le da el suyo).
     Decorados { poner: Vec<Decorado> },
     /// Quita esos decorados.
@@ -919,6 +939,10 @@ pub fn resolver(mapa: &Mapa, edicion: &EdicionMazmorra) -> Result<CambiosMazmorr
                 }
             }
         }
+        EdicionMazmorra::Pegar { suelo, inicial, oscuras, muros, luces, decorados, dx, dy, muro } => {
+            validar_estilo_muro(muro)?;
+            c = resolver_pegar(mapa, r, (suelo, inicial, oscuras, muros, luces, decorados), (*dx, *dy), muro)?;
+        }
         EdicionMazmorra::Decorados { poner } => {
             if poner.len() > MAX_DECORADOS {
                 return Err(format!("Un mapa puede tener como mucho {MAX_DECORADOS} decorados"));
@@ -1202,6 +1226,115 @@ fn resolver_mover(
     m.luces.retain(|l| !ocupadas.contains(&(l.x, l.y)));
     m.luces.extend(luces_movidas);
     m.luces.sort_by_key(|l| (l.y, l.x));
+    Ok(diferencia(&antes, &m))
+}
+
+/// Lo que se pega: suelo, zona inicial, oscuras, muros, luces y decorados (ver `EdicionMazmorra::Pegar`).
+type Copiado<'a> = (&'a [Tramo], &'a [Tramo], &'a [Tramo], &'a [Muro], &'a [Luz], &'a [Decorado]);
+
+/// Pega lo copiado desplazado `(dx, dy)`: se aplica sobre una copia del mapa y se devuelve la diferencia (como `resolver_mover`), así
+/// son cambios explícitos y se deshace con `inverso`. ENTRADA NO FIABLE: se valida todo.
+fn resolver_pegar(mapa: &Mapa, r: Rejilla, (suelo, inicial, oscuras, muros, luces, decorados): Copiado, (dx, dy): (i32, i32), muro: &EstiloMuro) -> Result<CambiosMazmorra, String> {
+    for capa in [suelo, inicial, oscuras] {
+        if capa.len() > MAX_CASILLAS_EDICION || capa.iter().any(|t| t.x0 > t.x1) || contar(capa) > MAX_CASILLAS_EDICION {
+            return Err("Demasiadas casillas en una sola edición".into());
+        }
+    }
+    if muros.len() > MAX_MUROS {
+        return Err(format!("Una mazmorra puede tener como mucho {MAX_MUROS} muros"));
+    }
+    if luces.len() > MAX_LUCES {
+        return Err(format!("Una mazmorra puede tener como mucho {MAX_LUCES} luces"));
+    }
+    if decorados.len() > MAX_DECORADOS {
+        return Err(format!("Un mapa puede tener como mucho {MAX_DECORADOS} decorados"));
+    }
+    let fuera = || "Eso se saldría del mapa".to_string();
+    let mover = |x: u16, y: u16| -> Result<(u16, u16), String> {
+        let (nx, ny) = (i32::from(x) + dx, i32::from(y) + dy);
+        if nx < 0 || ny < 0 || nx >= i32::from(r.columnas) || ny >= i32::from(r.filas) {
+            return Err(fuera());
+        }
+        Ok((nx as u16, ny as u16))
+    };
+    let antes = mapa.mazmorra.clone().unwrap_or_default();
+    let mut p = mapa.clone();
+
+    // 1. Suelo, color a color (así se recalculan los muros automáticos)
+    let mut con_color: BTreeMap<u32, CapaDensa> = BTreeMap::new();
+    let mut nuevas_iniciales = CapaDensa::new();
+    let inicial_origen = densa(inicial);
+    let suelo_origen = densa(suelo);
+    for (x, y) in casillas_de(suelo) {
+        let v = *suelo_origen.get(&(y, x)).unwrap_or(&0);
+        let (nx, ny) = mover(x, y)?;
+        con_color.entry(v).or_default().insert((ny, nx), 0);
+        if inicial_origen.contains_key(&(y, x)) {
+            nuevas_iniciales.insert((ny, nx), 1);
+        }
+    }
+    for (v, celdas) in &con_color {
+        let c = resolver(&p, &EdicionMazmorra::Suelo { casillas: de_densa(celdas), color: Some(desempaquetar(*v)), muro: muro.clone() })?;
+        aplicar(&mut p, &c);
+    }
+    let mut m = p.mazmorra.take().unwrap_or_default();
+    // 2. La zona inicial solo existe sobre suelo
+    let suelo_nuevo = densa(&m.suelo);
+    nuevas_iniciales.retain(|k, _| suelo_nuevo.contains_key(k));
+    aplicar_capa(&mut m.inicial, &de_densa(&nuevas_iniciales), &[]);
+    // 3. Casillas oscuras
+    let mut oscuras_nuevas = CapaDensa::new();
+    for (x, y) in casillas_de(oscuras) {
+        let (nx, ny) = mover(x, y)?;
+        oscuras_nuevas.insert((ny, nx), 1);
+    }
+    aplicar_capa(&mut m.oscuro, &de_densa(&oscuras_nuevas), &[]);
+    // 4. Muros y puertas: mandan sobre lo que hubiera
+    let mut puestos: BTreeMap<Borde, Muro> = BTreeMap::new();
+    for w in muros {
+        if w.grosor == 0 || w.grosor > MAX_GROSOR_MURO {
+            return Err(format!("El grosor de un muro va de 1 a {MAX_GROSOR_MURO}"));
+        }
+        let (nx, ny) = (i32::from(w.borde.x) + dx, i32::from(w.borde.y) + dy);
+        if nx < 0 || ny < 0 || nx > i32::from(u16::MAX) || ny > i32::from(u16::MAX) {
+            return Err(fuera());
+        }
+        let borde = Borde { x: nx as u16, y: ny as u16, vertical: w.borde.vertical };
+        if !borde_valido(r, borde) {
+            return Err(fuera());
+        }
+        let mut w = Muro { borde, automatico: false, ..w.clone() };
+        w.color[3] = 255; // los muros son siempre opacos
+        if w.puerta.is_none() {
+            (w.candado, w.sobre_muro, w.atras) = (false, false, false);
+        } else if w.candado {
+            w.puerta = Some(false); // con candado, cerrada
+        }
+        puestos.insert(borde, w);
+    }
+    m.muros.retain(|w| !puestos.contains_key(&w.borde));
+    m.muros.extend(puestos.into_values());
+    m.muros.sort_by_key(|w| w.borde);
+    // 5. Luces: sustituyen a la de la misma casilla
+    let mut puestas: BTreeMap<(u16, u16), Luz> = BTreeMap::new();
+    for l in luces {
+        validar_radio(l.radio)?;
+        let (nx, ny) = mover(l.x, l.y)?;
+        puestas.insert((ny, nx), Luz { x: nx, y: ny, radio: l.radio });
+    }
+    m.luces.retain(|l| !puestas.contains_key(&(l.y, l.x)));
+    m.luces.extend(puestas.into_values());
+    m.luces.sort_by_key(|l| (l.y, l.x));
+    // 6. Decorados con ids nuevos
+    let mut siguiente = m.decorados.iter().map(|d| d.id).max().unwrap_or(0);
+    for d in decorados {
+        let movido = Decorado { x: d.x + dx as f32, y: d.y + dy as f32, ..d.clone() };
+        let mut movido = decorado_limpio(r, &movido).map_err(|_| fuera())?;
+        siguiente = siguiente.checked_add(1).ok_or("Demasiados decorados")?;
+        movido.id = siguiente;
+        m.decorados.push(movido);
+    }
+    ordenar_decorados(&mut m.decorados);
     Ok(diferencia(&antes, &m))
 }
 
@@ -1617,5 +1750,74 @@ mod tests {
         assert!(validar_importada(r, &repetido).is_err());
         let sin_id = Mazmorra { decorados: vec![decorado(0, 1.0, 1.0)], ..Default::default() };
         assert!(validar_importada(r, &sin_id).is_err());
+    }
+
+    fn pegar(mapa: &Mapa, copiado: Mazmorra, dx: i32, dy: i32) -> Result<CambiosMazmorra, String> {
+        resolver(
+            mapa,
+            &EdicionMazmorra::Pegar {
+                suelo: copiado.suelo, inicial: copiado.inicial, oscuras: copiado.oscuro, muros: copiado.muros, luces: copiado.luces,
+                decorados: copiado.decorados, dx, dy, muro: MURO,
+            },
+        )
+    }
+
+    #[test]
+    fn pegar_copia_suelo_color_muros_luces_oscuridad_y_decorados_con_ids_nuevos_y_se_deshace() {
+        let mut m = mapa();
+        editar(&mut m, EdicionMazmorra::Suelo { casillas: rect(1, 1, 2, 2), color: Some(GRIS), muro: MURO });
+        editar(&mut m, EdicionMazmorra::Inicial { casillas: rect(1, 1, 1, 1), visible: true });
+        editar(&mut m, EdicionMazmorra::Oscuridad { casillas: rect(2, 2, 2, 2), oscuro: true });
+        editar(&mut m, EdicionMazmorra::Luces { casillas: vec![Casilla { x: 1, y: 2 }], radio: Some(5) });
+        let puerta = Borde { x: 1, y: 1, vertical: false };
+        editar(&mut m, EdicionMazmorra::Puertas { bordes: vec![puerta], estilo: MURO, puerta: true, atras: vec![] });
+        editar(&mut m, EdicionMazmorra::Candado { bordes: vec![puerta], candado: true });
+        editar(&mut m, EdicionMazmorra::Decorados { poner: vec![decorado(0, 1.5, 1.5)] });
+        let origen = m.mazmorra.clone().unwrap();
+        // Lo copiado: lo de esas casillas, sin los muros automáticos del suelo (se recalculan al pegar)
+        let copiado = Mazmorra {
+            muros: origen.muros.iter().filter(|w| w.puerta.is_some()).cloned().collect(),
+            ..origen.clone()
+        };
+        let antes = m.clone();
+        let c = pegar(&m, copiado, 5, 3).unwrap();
+        let inv = inverso(&m, &c);
+        aplicar(&mut m, &c);
+        let z = m.mazmorra.clone().unwrap();
+        // Suelo y su color 4×4 → en (6..7, 4..5), con su contorno automático
+        let suelo = densa(&z.suelo);
+        assert!(suelo.contains_key(&(4, 6)) && suelo.contains_key(&(5, 7)));
+        assert_eq!(suelo.get(&(4, 6)), suelo.get(&(1, 1)));
+        assert!(muro_en(&m, Borde { x: 6, y: 4, vertical: true }).is_some_and(|w| w.automatico));
+        // La zona inicial, la oscuridad y la luz se van con él
+        assert!(densa(&z.inicial).contains_key(&(4, 6)));
+        assert!(densa(&z.oscuro).contains_key(&(5, 7)));
+        assert!(z.luces.iter().any(|l| (l.x, l.y, l.radio) == (6, 5, 5)));
+        // La puerta con su candado, cerrada
+        let w = muro_en(&m, Borde { x: 6, y: 4, vertical: false }).unwrap();
+        assert!(w.puerta == Some(false) && w.candado && !w.automatico);
+        // El decorado: uno nuevo (id 2) desplazado; el original sigue
+        assert_eq!(z.decorados.iter().map(|d| (d.id, d.x, d.y)).collect::<Vec<_>>(), vec![(1, 1.5, 1.5), (2, 6.5, 4.5)]);
+        // Y todo se deshace
+        let mut vuelta = m.clone();
+        aplicar(&mut vuelta, &inv);
+        assert_eq!(vuelta.mazmorra, antes.mazmorra);
+    }
+
+    #[test]
+    fn pegar_fuera_del_mapa_o_con_datos_malos_es_un_error_y_vacio_no_hace_nada() {
+        let mut m = mapa();
+        editar(&mut m, EdicionMazmorra::Suelo { casillas: rect(8, 6, 9, 7), color: Some(GRIS), muro: MURO });
+        let copiado = m.mazmorra.clone().unwrap();
+        assert!(pegar(&m, copiado.clone(), 1, 0).is_err());
+        assert!(pegar(&m, copiado.clone(), -8, -6).is_ok());
+        assert!(pegar(&m, copiado, 0, -8).is_err());
+        let malo = Mazmorra { luces: vec![Luz { x: 1, y: 1, radio: 0 }], ..Default::default() };
+        assert!(pegar(&m, malo, 0, 0).is_err());
+        let muro_gordo = Mazmorra { muros: vec![Muro { borde: Borde { x: 1, y: 1, vertical: false }, color: [0, 0, 0, 255], grosor: 99, automatico: false, puerta: None, sobre_muro: false, atras: false, candado: false }], ..Default::default() };
+        assert!(pegar(&m, muro_gordo, 0, 0).is_err());
+        let sin_imagen_valida = Mazmorra { decorados: vec![Decorado { ruta: "../fuera.png".into(), ..decorado(1, 1.0, 1.0) }], ..Default::default() };
+        assert!(pegar(&m, sin_imagen_valida, 0, 0).is_err());
+        assert!(pegar(&m, Mazmorra::default(), 3, 3).unwrap().vacio());
     }
 }

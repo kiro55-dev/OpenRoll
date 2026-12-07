@@ -21,7 +21,10 @@
       <FichasActivas />
     {/if}
   </div>
-  <div class="sub-parametros"><ParametrosFicha /></div>
+  <!-- En el modo creador no hace falta: su sitio es para los parámetros de la herramienta y el banco de decoraciones -->
+  {#if !(modoCreador.activo && !esJugador)}
+    <div class="sub-parametros"><ParametrosFicha /></div>
+  {/if}
   <!-- El chat es de todos: las tiradas del jugador las hace el host y llegan con el nombre de quien tira -->
   <div class="sub-tiradas"><TiradasChat /></div>
 </aside>

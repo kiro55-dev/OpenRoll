@@ -757,7 +757,7 @@ class Partida {
     this.#ultimaConFoco = null;
     this.rejilla = { ...REJILLA_DEFECTO };
     miniaturas.limpiar(); // sus URLs llevan dentro la carpeta de la partida anterior
-    decoraciones.limpiar(); // el banco de decoraciones es de la partida
+    decoraciones.limpiar();
     await this.iniciar();
   }
 

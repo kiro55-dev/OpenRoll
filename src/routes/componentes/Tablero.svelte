@@ -348,6 +348,8 @@
 
   /** @param {PointerEvent} e */
   function alMover(e) {
+    // Dónde se pega con Ctrl+V
+    if (modoCreador.activo) modoCreador.punteroMapa = puntoDelMapa(e);
     if (apuntarArea.actual) {
       const q = puntoDelMapa(e);
       apuntarArea.puntero = casillaEn(casillas, q.x, q.y);
@@ -1169,6 +1171,21 @@
     apuntarArea.cancelar();
     return;
   }
+  // Modo creador: Ctrl+C / Ctrl+V copian y pegan lo elegido (Selección y Decorado)
+  if (modoCreador.activo && !esJugador && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key === 'c' || e.key === 'v') && modoCreador.puedeCopiarPegar) {
+    const t = /** @type {HTMLElement | null} */ (e.target);
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable || t.closest?.('[data-selector-color]'))) return;
+    if (e.key === 'c') {
+      // Sin nada elegido, Ctrl+C no hace nada (ni se traga la tecla)
+      if (!modoCreador.copiar()) return;
+    } else {
+      if (!modoCreador.portapapeles) return;
+      void modoCreador.pegar(casillas);
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    return;
+  }
   // Modo creador: Supr borra lo seleccionado de la mazmorra y Esc lo suelta (antes que nada: Supr no borra fichas)
   if (modoCreador.activo && !esJugador && (e.key === 'Delete' || e.key === 'Escape')) {
     const t = /** @type {HTMLElement | null} */ (e.target);
@@ -1200,6 +1217,7 @@
   onpointermove={alMover}
   onpointerup={alSoltar}
   onpointercancel={alCancelar}
+  onpointerleave={() => (modoCreador.punteroMapa = null)}
   oncontextmenu={(e) => e.preventDefault()}
   ondblclick={() => ajustarVista()}
 >

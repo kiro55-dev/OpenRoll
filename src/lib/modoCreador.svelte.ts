@@ -55,6 +55,11 @@ import {
   type TipoEstilo,
   asaDeGiro,
   conDecorados,
+  copiadoVacio,
+  copiarSeleccion,
+  desplazamientoParaPegar,
+  seleccionDePegado,
+  type ContenidoCopiado,
   decoradoEnPunto,
   decoradosEnRectangulo,
   decoradosMovidos,
@@ -90,14 +95,14 @@ export const ACCIONES: { id: "deshacer" | "rehacer"; nombre: string; ayuda: stri
 ];
 
 export const HERRAMIENTAS: { id: Herramienta; icono: string; nombre: string; ayuda: string }[] = [
-  { id: "seleccion", icono: "⬚", nombre: "Selección", ayuda: "\nClic izq: seleccionar el área.\nClic der: arrastrar lo seleccionado\nSuprimir: Borra lo seleccionado" },
+  { id: "seleccion", icono: "⬚", nombre: "Selección", ayuda: "\nClic izq: seleccionar el área.\nClic der: arrastrar lo seleccionado\nSuprimir: Borra lo seleccionado\nCtrl + C / Ctrl + V: copiar y pegar lo seleccionado (se pega bajo el puntero)" },
   { id: "suelo", icono: "▦", nombre: "Suelo", ayuda: "\nClic izq: Crear casillas pertenecientes a la mazmorra\nClic der: quita las áreas sobre las que pulses\nCtrl + clic izq-der: Se aplica en un área rectangular la acción\nShift + clic izq-der: Se aplica en una línea la acción" },
   { id: "muros", icono: "▌", nombre: "Muros", ayuda: "\nClic izq: poner un muro\nClic der: quitar un muro\nCtrl + clic izq-der: Se aplica en un área rectangular la acción\nShift + clic izq-der: Se aplica en una línea la acción" },
   { id: "puertas", icono: "🚪", nombre: "Puertas", ayuda: "\nClic izq: crea una puerta (varias seguidas son una sola)\nClic izq sobre una puerta ya creada: pone candado\nClic der: las borra o lo deja como un muro" },
   { id: "oscuridad", icono: "◐", nombre: "Oscuridad", ayuda: "\nClic izq: Crea zonas oscuras, solo visible con luz o visión nocturna\nClic der: Quita una zona oscura\nCtrl + clic izq-der: Se aplica en un área rectangular la acción\nShift + clic izq-der: Se aplica en una línea la acción" },
   { id: "luz", icono: "☀", nombre: "Luz", ayuda: "\nClic izq: Pone una fuente de luz (en zonas clara no hace nada)\nClic der: Quita una fuente de luz" },
   { id: "inicial", icono: "⇥", nombre: "Zona inicial", ayuda: "\nClic Izq: Crea casillas que los jugadores ven desde el principio\nClick der: las quita\nCtrl + clic izq-der: Se aplica en un área rectangular la acción\nShift + clic izq-der: Se aplica en una línea la acción" },
-  { id: "decorado", icono: "❦", nombre: "Decorado", ayuda: "\nArrastra una imagen del banco (a la derecha) al mapa, o elígela y haz clic en el mapa\nClic izq: elegir un decorado (Ctrl suma) y arrastrarlo para moverlo\nEsquinas: tamaño (Mayús: sin mantener la proporción)\nAsa de arriba: girar (Mayús: de 15 en 15°)\nSuprimir: borrar lo elegido · Esc: soltar" }
+  { id: "decorado", icono: "❦", nombre: "Decorado", ayuda: "\nArrastra una imagen del banco (a la derecha) al mapa, o elígela y haz clic en el mapa\nClic izq: elegir un decorado (Ctrl suma) y arrastrarlo para moverlo\nEsquinas: tamaño (Mayús: sin mantener la proporción)\nAsa de arriba: girar (Mayús: de 15 en 15°)\nSuprimir: borrar lo elegido · Esc: soltar\nCtrl + C / Ctrl + V: copiar y pegar lo elegido (se pega bajo el puntero)" }
 ];
 
 /** Herramientas que trabajan con casillas (pintar arrastrando). */
@@ -685,6 +690,49 @@ class ModoCreador {
     const s = new Set(t.sumar ? this.seleccion.decorados : []);
     for (const id of decoradosEnRectangulo(this.guardada, x0, y0, x1, y1)) s.add(id);
     this.seleccion = { ...seleccionVacia(), decorados: s };
+  }
+
+  // ------------------------------------------------------------------
+  // Copiar y pegar (Ctrl+C / Ctrl+V con la herramienta Selección o Decorado)
+  // ------------------------------------------------------------------
+
+  /** Lo copiado con Ctrl+C (datos, no ids: vale aunque el mapa cambie, en otro mapa y en otra partida, aunque los decorados de otra partida
+   *  se rechazan porque su imagen no existe aquí). Solo en pantalla. */
+  portapapeles = $state.raw<ContenidoCopiado | null>(null);
+  /** Dónde está el ratón sobre el tablero (px del mapa), o `null` si no está encima: el sitio donde se pega. Lo pone `Tablero.svelte`. */
+  punteroMapa: Punto | null = null;
+
+  /** ¿Ctrl+C / Ctrl+V valen ahora? Solo el host en el modo creador con Selección o Decorado. */
+  get puedeCopiarPegar(): boolean {
+    return this.activo && !vistaJugador.activa && (this.herramienta === "seleccion" || this.herramienta === "decorado");
+  }
+
+  /** Ctrl+C: copia lo elegido. `false` si no había nada elegido. */
+  copiar(): boolean {
+    if (!this.puedeCopiarPegar || !haySeleccion(this.seleccion)) return false;
+    const c = copiarSeleccion(this.guardada, this.seleccion);
+    if (copiadoVacio(c)) return false;
+    this.portapapeles = c;
+    return true;
+  }
+
+  /** Ctrl+V: pega lo copiado con su centro bajo el ratón (sin ratón sobre el mapa, una casilla abajo a la derecha) y lo deja elegido. */
+  async pegar(r: RejillaTablero): Promise<boolean> {
+    const c = this.portapapeles;
+    if (!this.puedeCopiarPegar || !c || !partida.mapaActual) return false;
+    const objetivo = this.punteroMapa ? casillaEn(r, this.punteroMapa.x, this.punteroMapa.y) : null;
+    const d = desplazamientoParaPegar(c, r, objetivo);
+    if (!d) {
+      partida.avisar("Lo copiado no cabe en este mapa");
+      return false;
+    }
+    const antes = new Set((this.guardada?.decorados ?? []).map((x) => x.id));
+    const ok = await partida.editarMazmorra({ Pegar: { ...c, dx: d.dx, dy: d.dy, muro: this.estiloDeMuro } });
+    if (!ok) return false;
+    const nueva = seleccionDePegado(c, d.dx, d.dy);
+    nueva.decorados = new Set((this.guardada?.decorados ?? []).filter((x) => !antes.has(x.id)).map((x) => x.id));
+    this.seleccion = nueva;
+    return true;
   }
 
   /** Pone en el mapa abierto un decorado con esa imagen del banco, centrado en `p` (px del mapa), encima de los demás, y lo elige. */

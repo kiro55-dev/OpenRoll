@@ -152,6 +152,8 @@ export type EdicionMazmorra =
   | { Estilo: { casillas: Capa; bordes: Borde[]; luces: Casilla[]; cambio: CambioEstilo } }
   | { Borrar: { casillas: Capa; oscuras: Capa; bordes: Borde[]; luces: Casilla[]; muro: EstiloMuro; decorados?: number[] } }
   | { Mover: { casillas: Capa; oscuras: Capa; bordes: Borde[]; luces: Casilla[]; dx: number; dy: number; muro: EstiloMuro; decorados?: number[] } }
+  /** Pega lo copiado (`ContenidoCopiado`: datos, no ids) desplazado `dx`, `dy` casillas. */
+  | { Pegar: ContenidoCopiado & { dx: number; dy: number; muro: EstiloMuro } }
   /** `id: 0` = uno nuevo (Rust le da el suyo). */
   | { Decorados: { poner: Decorado[] } }
   | { QuitarDecorados: { ids: number[] } }
@@ -761,4 +763,101 @@ export function conDecorados(m: Mazmorra, cambiados: readonly Decorado[]): Mazmo
   if (!cambiados.length) return m;
   const por = new Map(cambiados.map((d) => [d.id, d]));
   return { ...m, decorados: ordenDeDibujo((m.decorados ?? []).map((d) => por.get(d.id) ?? d)) };
+}
+
+// ---------------------------------------------------------------------------
+// Copiar y pegar
+// ---------------------------------------------------------------------------
+
+/** Lo copiado con Ctrl+C: los DATOS de lo elegido (no ids), así se puede pegar aunque el mapa cambie y en otro mapa. */
+export interface ContenidoCopiado {
+  /** Valor = color RGBA empaquetado. */
+  suelo: Capa;
+  /** Zona inicial (solo de casillas de suelo copiadas). */
+  inicial: Capa;
+  oscuras: Capa;
+  muros: Muro[];
+  luces: Luz[];
+  decorados: Decorado[];
+}
+
+/** ¿No hay nada que pegar? */
+export const copiadoVacio = (c: ContenidoCopiado) =>
+  !c.suelo.length && !c.oscuras.length && !c.muros.length && !c.luces.length && !c.decorados.length;
+
+/** Lo elegido, con sus datos (colores, estilo de muros, radios…), listo para pegar. */
+export function copiarSeleccion(m: Mazmorra | null | undefined, s: SeleccionMazmorra): ContenidoCopiado {
+  const suelo = densa(m?.suelo);
+  const inicial = densa(m?.inicial);
+  const oscuro = densa(m?.oscuro);
+  const elegidasSuelo = [...s.casillas].filter((k) => suelo.has(k));
+  return {
+    suelo: capaDeDensa(new Map(elegidasSuelo.map((k) => [k, suelo.get(k) as number]))),
+    inicial: capaDeDensa(new Map(elegidasSuelo.filter((k) => inicial.has(k)).map((k) => [k, 1]))),
+    oscuras: capaDeDensa(new Map([...s.oscuras].filter((k) => oscuro.has(k)).map((k) => [k, 1]))),
+    muros: (m?.muros ?? []).filter((w) => s.bordes.has(claveBorde(w.borde))).map((w) => ({ ...w, borde: { ...w.borde } })),
+    luces: (m?.luces ?? []).filter((l) => s.luces.has(claveCasilla(l.x, l.y))).map((l) => ({ ...l })),
+    decorados: (m?.decorados ?? []).filter((d) => s.decorados.has(d.id)).map((d) => ({ ...d }))
+  };
+}
+
+/** La caja que ocupa lo copiado, en casillas (`x0..x1`, `y0..y1` incluidas; un decorado cuenta por su centro). `null` si no hay nada. */
+export function cajaDeCopiado(c: ContenidoCopiado): { x0: number; y0: number; x1: number; y1: number } | null {
+  const puntos: [number, number][] = [
+    ...casillasDeCapa(c.suelo),
+    ...casillasDeCapa(c.oscuras),
+    ...c.muros.map((w) => [w.borde.x, w.borde.y] as [number, number]),
+    ...c.luces.map((l) => [l.x, l.y] as [number, number]),
+    ...c.decorados.map((d) => [Math.floor(d.x), Math.floor(d.y)] as [number, number])
+  ];
+  if (!puntos.length) return null;
+  const xs = puntos.map((p) => p[0]);
+  const ys = puntos.map((p) => p[1]);
+  return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
+}
+
+/**
+ * Cuánto desplazar lo copiado al pegar: su centro cae en la casilla `objetivo` (sin ratón sobre el mapa, una casilla abajo a la derecha
+ * del original), recortado para que nada salga del mapa. `null` si no cabe en el mapa.
+ */
+export function desplazamientoParaPegar(
+  c: ContenidoCopiado,
+  r: Pick<RejillaTablero, "columnas" | "filas">,
+  objetivo: { x: number; y: number } | null
+): { dx: number; dy: number } | null {
+  const caja = cajaDeCopiado(c);
+  if (!caja) return null;
+  const rango = { dxMin: -Infinity, dxMax: Infinity, dyMin: -Infinity, dyMax: Infinity };
+  const punto = (x: number, y: number, maxX: number, maxY: number) => {
+    rango.dxMin = Math.max(rango.dxMin, 0 - x);
+    rango.dxMax = Math.min(rango.dxMax, maxX - x);
+    rango.dyMin = Math.max(rango.dyMin, 0 - y);
+    rango.dyMax = Math.min(rango.dyMax, maxY - y);
+  };
+  for (const [x, y] of [...casillasDeCapa(c.suelo), ...casillasDeCapa(c.oscuras)]) punto(x, y, r.columnas - 1, r.filas - 1);
+  for (const l of c.luces) punto(l.x, l.y, r.columnas - 1, r.filas - 1);
+  for (const w of c.muros) punto(w.borde.x, w.borde.y, w.borde.vertical ? r.columnas : r.columnas - 1, w.borde.vertical ? r.filas - 1 : r.filas);
+  for (const d of c.decorados) {
+    rango.dxMin = Math.max(rango.dxMin, Math.ceil(-d.x));
+    rango.dxMax = Math.min(rango.dxMax, Math.floor(r.columnas - d.x));
+    rango.dyMin = Math.max(rango.dyMin, Math.ceil(-d.y));
+    rango.dyMax = Math.min(rango.dyMax, Math.floor(r.filas - d.y));
+  }
+  if (rango.dxMin > rango.dxMax || rango.dyMin > rango.dyMax) return null;
+  const pedido = objetivo
+    ? { dx: objetivo.x - Math.round((caja.x0 + caja.x1) / 2), dy: objetivo.y - Math.round((caja.y0 + caja.y1) / 2) }
+    : { dx: 1, dy: 1 };
+  return { dx: Math.min(rango.dxMax, Math.max(rango.dxMin, pedido.dx)), dy: Math.min(rango.dyMax, Math.max(rango.dyMin, pedido.dy)) };
+}
+
+/** La selección de lo pegado con ese desplazamiento (sin decorados: sus ids los da Rust). */
+export function seleccionDePegado(c: ContenidoCopiado, dx: number, dy: number): SeleccionMazmorra {
+  const claves = (capa: Capa) => new Set(casillasDeCapa(capa).map(([x, y]) => claveCasilla(x + dx, y + dy)));
+  return {
+    casillas: claves(c.suelo),
+    oscuras: claves(c.oscuras),
+    luces: new Set(c.luces.map((l) => claveCasilla(l.x + dx, l.y + dy))),
+    bordes: new Set(c.muros.map((w) => claveBorde({ x: w.borde.x + dx, y: w.borde.y + dy, vertical: w.borde.vertical }))),
+    decorados: new Set()
+  };
 }

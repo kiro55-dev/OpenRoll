@@ -229,22 +229,25 @@
     width: 32px; height: 30px; padding: 0; display: flex; align-items: center; justify-content: center;
   }
   .btn-lapiz.activo { background: #3b2f12; border-color: #f59e0b; }
-  /* Una sola fila de botones: sitio fijo, nunca se mueven */
+  /* Deshacer y rehacer apilados a la izquierda y las herramientas en dos filas de cuatro: sitio fijo, nunca se mueven */
   .herramientas {
-    display: flex;
+    display: grid;
+    grid-template-columns: repeat(5, 32px);
+    grid-auto-flow: row;
     gap: 4px;
   }
+  .herramienta.accion:nth-child(1) { grid-column: 1; grid-row: 1; }
+  .herramienta.accion:nth-child(2) { grid-column: 1; grid-row: 2; }
+  .herramienta:not(.accion) { grid-column: auto; }
   .herramienta {
     width: 32px; height: 30px; display: flex; align-items: center; justify-content: center; padding: 0;
     background: #18181b; color: #e4e4e7; border: 1px solid #3f3f46; border-radius: 4px; cursor: pointer; font-size: 16px;
   }
-  /* Las acciones (deshacer, rehacer) van separadas de las herramientas con un margen */
-  .herramienta.accion { margin-right: -1px; } /* con el gap de 4 px quedan 3 px entre ellas */
-  .herramienta.accion + .herramienta:not(.accion) { margin-left: 9px; } /* separa las acciones de las herramientas como antes (12 px) */
   .herramienta:hover { border-color: #71717a; }
   .herramienta.elegida { background: #1e3a5f; border-color: #38bdf8; }
   .separador { align-self: stretch; width: 1px; background: #52525b; margin: 0 2px; }
-  .capas { display: flex; align-items: center; gap: 10px; font-size: 12px; color: #d4d4d8; }
+  .capas { display: grid; grid-template-columns: repeat(3, auto); gap: 4px 12px; align-items: center; font-size: 12px; color: #d4d4d8; }
+  .capas-titulo { grid-column: 1 / -1; }
   .capas-titulo { font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: #a1a1aa; }
   .capas label { display: flex; align-items: center; gap: 3px; cursor: pointer; white-space: nowrap; }
   .aviso { color: #fbbf24; font-size: 12px; }

@@ -63,7 +63,6 @@
       oninput={(e) => modoCreador.previsualizarDecorado("rotacion", numeroODe(e))}
       onchange={(e) => modoCreador.cambiarDecorado("rotacion", numeroODe(e))}
     />
-    <span class="unidad">°</span>
     <button class="mini" title={ayuda("Girar 90° a la izquierda")} onclick={() => modoCreador.girarDecorados(-90)}>⟲</button>
     <button class="mini" title={ayuda("Girar 90° a la derecha")} onclick={() => modoCreador.girarDecorados(90)}>⟳</button>
   </div>
