@@ -84,6 +84,8 @@
 </script>
 
 <div class="barra-herramientas" class:desactivada={!partida.mapaActual} bind:this={barraRef}>
+  <!-- El lápiz arriba y, debajo (solo en el modo creador), deshacer a su izquierda y rehacer a su derecha -->
+  <div class="lateral">
   <button
     class="btn-lapiz"
     class:activo={modoCreador.activo}
@@ -95,6 +97,22 @@
       ><path d="M4 20 L5 15 L16 4 L20 8 L9 19 Z" /><path d="M13.5 6.5 L17.5 10.5" /></svg
     ></button
   >
+  {#if modoCreador.activo && cabe}
+    <div class="acciones">
+      {#each ACCIONES as a (a.id)}
+        <button
+          class="herramienta"
+          title={`${a.nombre}${ayuda(": " + a.ayuda) ?? ""}`}
+          aria-label={a.nombre}
+          onclick={a.ejecutar}
+          ><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"
+            >{#each a.rutas as d}<path {d} />{/each}</svg
+          ></button
+        >
+      {/each}
+    </div>
+  {/if}
+  </div>
 
   {#if modoCreador.activo}
     {#if !cabe}
@@ -102,17 +120,6 @@
     {:else}
       <!-- Las herramientas tienen sitio fijo: sus parámetros salen en el panel derecho, así nunca se mueven -->
       <div class="herramientas" role="toolbar" aria-label="Herramientas de la mazmorra">
-        {#each ACCIONES as a (a.id)}
-          <button
-            class="herramienta accion"
-            title={`${a.nombre}${ayuda(": " + a.ayuda) ?? ""}`}
-            aria-label={a.nombre}
-            onclick={a.ejecutar}
-            ><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"
-              >{#each a.rutas as d}<path {d} />{/each}</svg
-            ></button
-          >
-        {/each}
         {#each HERRAMIENTAS as h (h.id)}
           <button
             class="herramienta"
@@ -124,14 +131,12 @@
         {/each}
       </div>
 
-      <div class="separador" aria-hidden="true"></div>
-
-      <div class="capas" role="group" title={ayuda("Qué se dibuja mientras editas. Fuera del modo creador se ve todo como siempre")}>
-        <span class="capas-titulo">Capas visibles</span>
+      <fieldset class="capas" title={ayuda("Qué se dibuja mientras editas. Fuera del modo creador se ve todo como siempre")}>
+        <legend class="capas-titulo">Capas visibles</legend>
         {#each CAPAS_VISIBLES as c (c.id)}
           <label><input type="checkbox" bind:checked={modoCreador.ver[c.id]} /> {c.nombre}</label>
         {/each}
-      </div>
+      </fieldset>
     {/if}
   {:else}
 
@@ -232,23 +237,25 @@
   /* Deshacer y rehacer apilados a la izquierda y las herramientas en dos filas de cuatro: sitio fijo, nunca se mueven */
   .herramientas {
     display: grid;
-    grid-template-columns: repeat(5, 32px);
-    grid-auto-flow: row;
+    grid-template-columns: repeat(4, 32px);
     gap: 4px;
   }
-  .herramienta.accion:nth-child(1) { grid-column: 1; grid-row: 1; }
-  .herramienta.accion:nth-child(2) { grid-column: 1; grid-row: 2; }
-  .herramienta:not(.accion) { grid-column: auto; }
+  /* El lápiz arriba y, debajo, deshacer (izquierda) y rehacer (derecha) */
+  .lateral { display: flex; flex-direction: column; gap: 4px; align-self: flex-start; align-items: center; }
+  .acciones { display: flex; gap: 4px; }
   .herramienta {
     width: 32px; height: 30px; display: flex; align-items: center; justify-content: center; padding: 0;
     background: #18181b; color: #e4e4e7; border: 1px solid #3f3f46; border-radius: 4px; cursor: pointer; font-size: 16px;
   }
   .herramienta:hover { border-color: #71717a; }
   .herramienta.elegida { background: #1e3a5f; border-color: #38bdf8; }
-  .separador { align-self: stretch; width: 1px; background: #52525b; margin: 0 2px; }
-  .capas { display: grid; grid-template-columns: repeat(3, auto); gap: 4px 12px; align-items: center; font-size: 12px; color: #d4d4d8; }
-  .capas-titulo { grid-column: 1 / -1; }
-  .capas-titulo { font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: #a1a1aa; }
+  /* Un marco fino alrededor de las capas que se corta en el título (el de un fieldset) */
+  .capas {
+    display: grid; grid-template-columns: repeat(3, auto); gap: 4px 12px; align-items: center; font-size: 12px; color: #d4d4d8;
+    margin: 0; padding: 4px 10px 6px; border: 1px solid #52525b; border-radius: 4px; min-width: 0;
+  }
+  .capas-titulo {
+    padding: 0 5px; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: #a1a1aa; }
   .capas label { display: flex; align-items: center; gap: 3px; cursor: pointer; white-space: nowrap; }
   .aviso { color: #fbbf24; font-size: 12px; }
 </style>

@@ -52,7 +52,7 @@
     />
     <span class="unidad">casillas</span>
   </div>
-  <label class="casilla" title={ayuda("Al cambiar el ancho, el alto lo acompaña (y al revés)")}>
+  <label class="casilla" title={ayuda("Al cambiar el ancho, el alto lo acompaña (y al revés), también con las asas del mapa. Con Mayús pulsado se mantiene solo mientras arrastras")}>
     <input type="checkbox" bind:checked={modoCreador.proporcionFija} /> Mantener la proporción
   </label>
   <div class="fila">

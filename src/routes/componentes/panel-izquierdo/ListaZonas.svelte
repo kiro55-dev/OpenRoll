@@ -1,5 +1,6 @@
 <!-- src/routes/componentes/panel-izquierdo/ListaZonas.svelte -->
 <script lang="ts">
+  import { enfocarYSeleccionar } from "$lib/enfocar";
   import { ayuda } from "$lib/ajustesVista.svelte";
   import { flip } from "svelte/animate";
   import { onMount } from "svelte";
@@ -108,7 +109,7 @@
                 if (e.key === "Escape") editandoId = null;
               }}
               onclick={(e) => e.stopPropagation()}
-              autofocus
+              use:enfocarYSeleccionar
             />
           {:else}
             <span class="texto-recortado">{z.nombre}</span>

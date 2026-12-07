@@ -65,6 +65,8 @@ import {
   decoradosMovidos,
   escalarDecorado,
   esquinasDecorado,
+  escalarLadoDecorado,
+  ladosDecorado,
   estiloDecorados,
   girarDecorado,
   MAX_LADO_DECORADO,
@@ -102,7 +104,7 @@ export const HERRAMIENTAS: { id: Herramienta; icono: string; nombre: string; ayu
   { id: "oscuridad", icono: "◐", nombre: "Oscuridad", ayuda: "\nClic izq: Crea zonas oscuras, solo visible con luz o visión nocturna\nClic der: Quita una zona oscura\nCtrl + clic izq-der: Se aplica en un área rectangular la acción\nShift + clic izq-der: Se aplica en una línea la acción" },
   { id: "luz", icono: "☀", nombre: "Luz", ayuda: "\nClic izq: Pone una fuente de luz (en zonas clara no hace nada)\nClic der: Quita una fuente de luz" },
   { id: "inicial", icono: "⇥", nombre: "Zona inicial", ayuda: "\nClic Izq: Crea casillas que los jugadores ven desde el principio\nClick der: las quita\nCtrl + clic izq-der: Se aplica en un área rectangular la acción\nShift + clic izq-der: Se aplica en una línea la acción" },
-  { id: "decorado", icono: "❦", nombre: "Decorado", ayuda: "\nArrastra una imagen del banco (a la derecha) al mapa, o elígela y haz clic en el mapa\nClic izq: elegir un decorado (Ctrl suma) y arrastrarlo para moverlo\nEsquinas: tamaño (Mayús: sin mantener la proporción)\nAsa de arriba: girar (Mayús: de 15 en 15°)\nSuprimir: borrar lo elegido · Esc: soltar\nCtrl + C / Ctrl + V: copiar y pegar lo elegido (se pega bajo el puntero)" }
+  { id: "decorado", icono: "❦", nombre: "Decorado", ayuda: "\nArrastra una imagen del banco (a la derecha) al mapa, o elígela y haz clic en el mapa\nClic izq: elegir un decorado (Ctrl suma) y arrastrarlo para moverlo\nEsquinas y lados: tamaño (Mayús: mantener la proporción)\nAsa de arriba: girar (Mayús: de 15 en 15°)\nSuprimir: borrar lo elegido · Esc: soltar\nCtrl + C / Ctrl + V: copiar y pegar lo elegido (se pega bajo el puntero)" }
 ];
 
 /** Herramientas que trabajan con casillas (pintar arrastrando). */
@@ -195,8 +197,8 @@ class ModoCreador {
   ver = $state<Record<CapaVisible, boolean>>({ suelo: true, muros: true, oscuridad: true, inicial: true, luces: true, decorados: true });
   /** Zoom del tablero (lo pone `Tablero.svelte`): las asas de los decorados miden lo mismo en pantalla a cualquier zoom. */
   zoom = $state(1);
-  /** Al cambiar el ancho o el alto de un decorado desde el panel, el otro lado lo acompaña. */
-  proporcionFija = $state(true);
+  /** Al cambiar el tamaño de un decorado (con el panel o con las asas), el otro lado lo acompaña. Mayús lo hace solo mientras se arrastra. */
+  proporcionFija = $state(false);
   /** Lo que se está haciendo con los decorados elegidos (mover, cambiar el tamaño, girar) hasta soltar. */
   #gesto: GestoDecorado | null = null;
   seleccion = $state.raw<SeleccionMazmorra>(seleccionVacia());
@@ -613,6 +615,11 @@ class ModoCreador {
         this.#gesto = { tipo: "escalar", original: solo, esquina, inicio: p, enviando: false };
         return true;
       }
+      const lado = ladosDecorado(solo, r).findIndex((e) => Math.hypot(p.x - e.x, p.y - e.y) <= tol);
+      if (lado >= 0) {
+        this.#gesto = { tipo: "lado", original: solo, lado, inicio: p, enviando: false };
+        return true;
+      }
     }
     const d = decoradoEnPunto(m, r, p.x, p.y);
     if (d) {
@@ -656,7 +663,8 @@ class ModoCreador {
       if (!g.movido && Math.hypot(p.x - g.inicio.x, p.y - g.inicio.y) * this.zoom < 3) return;
       g.movido = true;
       cambiados = decoradosMovidos(g.originales, new Set(g.originales.map((d) => d.id)), dx, dy, r);
-    } else if (g.tipo === "escalar") cambiados = [escalarDecorado(g.original, r, g.esquina, p, mayus)];
+    } else if (g.tipo === "escalar") cambiados = [escalarDecorado(g.original, r, g.esquina, p, !(mayus || this.proporcionFija))];
+    else if (g.tipo === "lado") cambiados = [escalarLadoDecorado(g.original, r, g.lado, p, mayus || this.proporcionFija)];
     else cambiados = [girarDecorado(g.original, r, p, mayus)];
     this.vistaPrevia = conDecorados(m, cambiados);
     this.version++;
@@ -1026,6 +1034,7 @@ export type CampoDecorado = "ancho" | "alto" | "rotacion" | "opacidad";
 type GestoDecorado =
   | { tipo: "mover"; originales: Decorado[]; sobre: number; inicio: Punto; movido: boolean; enviando: boolean }
   | { tipo: "escalar"; original: Decorado; esquina: number; inicio: Punto; enviando: boolean }
+  | { tipo: "lado"; original: Decorado; lado: number; inicio: Punto; enviando: boolean }
   | { tipo: "girar"; original: Decorado; inicio: Punto; enviando: boolean };
 
 /** Lo que hay bajo un punto para la herramienta Selección: un muro cerca de su borde, si no una luz, si no una casilla de suelo. */

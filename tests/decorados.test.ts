@@ -12,6 +12,8 @@ import {
   decoradosMovidos,
   escalarDecorado,
   esquinasDecorado,
+  escalarLadoDecorado,
+  ladosDecorado,
   girarDecorado,
   normalizarGiro,
   ordenDeDibujo,
@@ -87,6 +89,20 @@ describe("geometría de los decorados", () => {
     const libre = escalarDecorado(d, r, 2, { x: 250, y: 125 }, true);
     expect([libre.ancho, libre.alto]).toEqual([4, 1]);
     expect([libre.x, libre.y]).toEqual([3, 2]);
+  });
+
+  it("el asa del centro de un lado cambia solo ese eje y deja quieto el lado opuesto (también girado y con proporción)", () => {
+    const d = deco(); // 100 × 50 px centrado en (100, 100)
+    expect(ladosDecorado(d, r).map((p) => [Math.round(p.x), Math.round(p.y)])).toEqual([[100, 75], [150, 100], [100, 125], [50, 100]]);
+    const ancho = escalarLadoDecorado(d, r, 1, { x: 250, y: 90 }, false);
+    expect([ancho.ancho, ancho.alto, ancho.x, ancho.y]).toEqual([4, 1, 3, 2]);
+    const alto = escalarLadoDecorado(d, r, 0, { x: 100, y: 25 }, false);
+    expect([alto.ancho, alto.alto, alto.x, alto.y]).toEqual([2, 2, 2, 1.5]);
+    const izquierda = escalarLadoDecorado(d, r, 3, { x: 0, y: 100 }, true);
+    expect([izquierda.ancho, izquierda.alto]).toEqual([3, 1.5]);
+    // Girado 90°: el lado «derecho» del decorado apunta hacia abajo en pantalla
+    const g = escalarLadoDecorado(deco({ rotacion: 90 }), r, 1, { x: 100, y: 250 }, false);
+    expect([g.ancho, g.alto, g.rotacion]).toEqual([4, 1, 90]);
   });
 
   it("el asa de giro está encima y girar apunta hacia el puntero (Mayús: de 15 en 15°)", () => {
@@ -223,10 +239,10 @@ describe("stores con el backend falso", () => {
     const { modoCreador } = await cargar();
     modoCreador.presionar({ x: 100, y: 100 }, r, 0, false);
     await modoCreador.soltar({ x: 100, y: 100 }, r);
-    // Esquina de abajo a la derecha (150, 125) hasta (250, 125), sin Mayús: conserva la proporción
+    // Esquina de abajo a la derecha (150, 125) hasta (250, 125): sin Mayús ni la casilla de proporción, ancho y alto van libres
     modoCreador.presionar({ x: 150, y: 125 }, r, 0, false);
     await modoCreador.soltar({ x: 250, y: 125 }, r);
-    expect(ediciones()[0]).toEqual({ Decorados: { poner: [expect.objectContaining({ id: 7, ancho: 4, alto: 2 })] } });
+    expect(ediciones()[0]).toEqual({ Decorados: { poner: [expect.objectContaining({ id: 7, ancho: 4, alto: 1 })] } });
     await modoCreador.cambiarDecorado("opacidad", 0.5);
     expect(ediciones()[1]).toEqual({ Decorados: { poner: [expect.objectContaining({ id: 7, opacidad: 128 })] } });
   });

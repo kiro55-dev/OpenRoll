@@ -1,5 +1,6 @@
 <!-- src/routes/componentes/panel-izquierdo/ListaMapas.svelte -->
 <script lang="ts">
+  import { enfocarYSeleccionar } from "$lib/enfocar";
   import { ayuda } from "$lib/ajustesVista.svelte";
   import { onMount } from "svelte";
   import { flip } from "svelte/animate";
@@ -178,7 +179,7 @@
                 if (e.key === "Escape") editandoId = null;
               }}
               onclick={(e) => e.stopPropagation()}
-              autofocus
+              use:enfocarYSeleccionar
             />
           {:else}
             <span class="nombre-mapa texto-recortado">{m.nombre}</span>

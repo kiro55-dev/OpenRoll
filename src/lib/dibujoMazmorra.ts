@@ -14,7 +14,7 @@
 // el suelo y bajo la niebla y los muros.
 import type { Camara, RejillaTablero } from "$lib/tablero";
 import {
-  asaDeGiro, claveBorde, claveCasilla, decoradoEnPx, desempaquetar, esquinasDecorado, extremosBorde, ordenDeDibujo, tramosDePuertas, velosDeNiebla,
+  asaDeGiro, claveBorde, claveCasilla, decoradoEnPx, desempaquetar, esquinasDecorado, ladosDecorado, extremosBorde, ordenDeDibujo, tramosDePuertas, velosDeNiebla,
   OPACIDAD_VELO, type Borde, type Mazmorra, type SeleccionMazmorra, type TramoPuerta
 } from "$lib/mazmorra";
 import type { CapaVisible, VistaTrazo } from "$lib/modoCreador.svelte";
@@ -286,6 +286,10 @@ export function dibujarMazmorra(ctx: CanvasRenderingContext2D, cam: Camara, r: R
       for (const [x, y] of esquinas) {
         ctx.fillRect(x - 4.5, y - 4.5, 9, 9);
         ctx.strokeRect(x - 4.5, y - 4.5, 9, 9);
+      }
+      for (const [x, y] of ladosDecorado(d, r).map(aPantalla)) {
+        ctx.fillRect(x - 3.5, y - 3.5, 7, 7);
+        ctx.strokeRect(x - 3.5, y - 3.5, 7, 7);
       }
       ctx.beginPath();
       ctx.arc(giro[0], giro[1], 5.5, 0, Math.PI * 2);

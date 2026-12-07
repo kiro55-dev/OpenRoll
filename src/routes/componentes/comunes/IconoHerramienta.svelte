@@ -30,11 +30,9 @@
   </svg>
 {:else if herramienta === "decorado"}
   <svg width={tam} height={tam} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true">
-    <g transform="rotate(-12 12 12)">
-      <rect x="4" y="5" width="16" height="14" rx="1" />
-      <path d="M4 17 L10 11 L14 15 L16 13 L20 17" />
-      <circle cx="15.5" cy="9" r="1.6" />
-    </g>
+    <rect x="4" y="5" width="16" height="14" rx="1" />
+    <path d="M4 17 L10 11 L14 15 L16 13 L20 17" />
+    <circle cx="15.5" cy="9" r="1.6" />
   </svg>
 {:else}
   {icono}

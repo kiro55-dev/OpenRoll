@@ -10,6 +10,7 @@
   import { urlDeImagen } from "$lib/imagenes";
   import { alSoltarArchivos } from "$lib/soltarArchivos";
   import { zonaSoltar, esImagenArrastrada } from "$lib/arrastreSO";
+  import { enfocarYSeleccionar } from "$lib/enfocar";
   import { decoraciones, filtrarDecoraciones, EXTENSIONES_DECORACION, type Decoracion } from "$lib/decoraciones.svelte";
   import { modoCreador } from "$lib/modoCreador.svelte";
   import { notificaciones } from "$lib/notificaciones.svelte";
@@ -70,6 +71,8 @@
     arrastrando = null;
     if (!a) return;
     if (!a.movido) {
+      // Con el doble clic se renombra (ver `ondblclick`): el segundo clic no la arma de nuevo
+      if (e.detail > 1) return;
       decoraciones.armar(a.d);
       if (decoraciones.armada && modoCreador.herramienta !== "decorado") modoCreador.elegir("decorado");
       return;
@@ -122,6 +125,10 @@
         onpointermove={alMover}
         onpointerup={alSoltar}
         onpointercancel={() => (arrastrando = null)}
+        ondblclick={() => {
+          // El primer clic la armó: se deja como estaba y se entra a renombrar
+          renombrando = { id: d.id, texto: d.nombre, error: null };
+        }}
         oncontextmenu={(e) => {
           e.preventDefault();
           menu = { x: e.clientX, y: e.clientY, d };
@@ -129,12 +136,11 @@
       >
         <div class="caja"><img src={urlDeImagen(d.ruta)} alt="" loading="lazy" draggable="false" /></div>
         {#if renombrando?.id === d.id}
-          <!-- svelte-ignore a11y_autofocus -->
           <input
             class="renombrar"
             class:error={!!renombrando.error}
             title={renombrando.error ?? ""}
-            autofocus
+            use:enfocarYSeleccionar
             bind:value={renombrando.texto}
             onpointerdown={(e) => e.stopPropagation()}
             onkeydown={(e) => {

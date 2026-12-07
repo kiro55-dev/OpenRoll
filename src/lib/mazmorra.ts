@@ -722,6 +722,38 @@ export function escalarDecorado(d: Decorado, r: RejillaPx, esquina: number, p: {
   return desdePx(d, r, fija.x + lx * c - ly * s, fija.y + lx * s + ly * c, nw, nh, rot);
 }
 
+/** Los puntos medios de los cuatro lados (px del mapa): arriba, derecha, abajo, izquierda. */
+export function ladosDecorado(d: Decorado, r: RejillaPx): { x: number; y: number }[] {
+  const { cx, cy, w, h, rot } = decoradoEnPx(d, r);
+  const a = (rot * Math.PI) / 180;
+  const [c, s] = [Math.cos(a), Math.sin(a)];
+  return [
+    [0, -h / 2],
+    [w / 2, 0],
+    [0, h / 2],
+    [-w / 2, 0]
+  ].map(([lx, ly]) => ({ x: cx + lx * c - ly * s, y: cy + lx * s + ly * c }));
+}
+
+/**
+ * El decorado al arrastrar el centro de su lado `lado` (0 arriba, 1 derecha, 2 abajo, 3 izquierda, como `ladosDecorado`) hasta `p`:
+ * el lado opuesto se queda quieto y solo cambia ese eje (el del decorado, ya girado). Con `mantener`, el otro eje se escala igual
+ * alrededor de su centro.
+ */
+export function escalarLadoDecorado(d: Decorado, r: RejillaPx, lado: number, p: { x: number; y: number }, mantener: boolean): Decorado {
+  const fijo = ladosDecorado(d, r)[(lado + 2) % 4];
+  const { w, h, rot } = decoradoEnPx(d, r);
+  const a = (rot * Math.PI) / 180;
+  const [c, s] = [Math.cos(a), Math.sin(a)];
+  const horizontal = lado === 1 || lado === 3;
+  // Eje del lado (hacia la derecha o hacia abajo del decorado) y hacia dónde crece desde el lado fijo
+  const [ux, uy] = horizontal ? [c, s] : [-s, c];
+  const signo = lado === 1 || lado === 2 ? 1 : -1;
+  const n = Math.max(1, signo * ((p.x - fijo.x) * ux + (p.y - fijo.y) * uy));
+  const [nw, nh] = horizontal ? [n, mantener ? (h * n) / w : h] : [mantener ? (w * n) / h : w, n];
+  return desdePx(d, r, fijo.x + signo * (n / 2) * ux, fijo.y + signo * (n / 2) * uy, nw, nh, rot);
+}
+
 /** El decorado girado para que su asa de giro (encima, en el centro de su lado de arriba) apunte a `p`. Con `pasos`, de 15 en 15°. */
 export function girarDecorado(d: Decorado, r: RejillaPx, p: { x: number; y: number }, pasos: boolean): Decorado {
   const { cx, cy } = decoradoEnPx(d, r);
