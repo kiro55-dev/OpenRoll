@@ -3,6 +3,7 @@
 // las de Rust (`dados::valor_de_parametro`, `variables::parece_variable`): aquí solo se ayuda a escribirlas, Rust sigue validando.
 import type { DefinicionParametro, DefinicionVariable } from "$lib/partida.svelte";
 import { etiquetaVariable } from "$lib/variables";
+import { normalizarBusqueda } from "$lib/texto";
 
 /** El término que se está escribiendo: de `inicio` a `fin` del texto (`fin` ≤ cursor: sin los espacios finales). */
 export interface TerminoEnCursor {
@@ -23,9 +24,7 @@ export interface Sugerencia {
 export const MAX_SUGERENCIAS = 50;
 
 /** Sin mayúsculas ni acentos y con los espacios de dentro reducidos a uno. */
-function normalizar(texto: string): string {
-  return texto.normalize("NFD").replace(/[̀-ͯ]/g, "").split(/\s+/).filter(Boolean).join(" ").toLowerCase();
-}
+const normalizar = normalizarBusqueda;
 
 /**
  * El término bajo el cursor: lo que hay desde el último operador (`+ - * < > =` o la palabra suelta `vs`) hasta el cursor. Con `@` es un

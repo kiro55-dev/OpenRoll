@@ -7,6 +7,7 @@ pub mod cambios_entidad;
 pub mod conjuntos;
 pub mod conjuntos_serie;
 pub mod dados;
+pub mod decoraciones;
 pub mod escalas;
 pub mod estado;
 pub mod imagenes;

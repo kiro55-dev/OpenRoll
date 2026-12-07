@@ -40,6 +40,28 @@ export interface Luz {
   radio: number;
 }
 
+/**
+ * Un DECORADO: una imagen libre sobre el mapa (no va por casillas). En casillas CON DECIMALES: `x`, `y` es su centro y
+ * `ancho` × `alto` su tamaño sin girar; `rotacion` en grados (sentido del reloj, [0, 360)); `opacidad` 0..255. Se dibujan por
+ * `(orden, id)` entre el suelo y la niebla. `ruta` es su imagen (`imagenes/…`).
+ */
+export interface Decorado {
+  id: number;
+  ruta: string;
+  x: number;
+  y: number;
+  ancho: number;
+  alto: number;
+  rotacion: number;
+  opacidad: number;
+  orden: number;
+}
+
+export const MAX_LADO_DECORADO = 100;
+export const MIN_LADO_DECORADO = 0.1;
+/** Lado largo (casillas) con que nace un decorado puesto desde el banco. */
+export const LADO_INICIAL_DECORADO = 2;
+
 export interface Mazmorra {
   /** Valor = color RGBA empaquetado (`empaquetar`). */
   suelo?: Capa;
@@ -48,6 +70,8 @@ export interface Mazmorra {
   explorado?: Capa;
   muros?: Muro[];
   luces?: Luz[];
+  /** En orden de dibujo (`(orden, id)`). */
+  decorados?: Decorado[];
   /** Lo que no es mazmorra se ve negro, como si no existiera (dentro, el suelo con transparencia deja ver el fondo). */
   ocultar_fuera?: boolean;
   /** Solo en lo que recibe un jugador (derivado, ver `vision::vista_mazmorra`): lo que ven ahora las fichas de los jugadores. */
@@ -126,8 +150,11 @@ export type EdicionMazmorra =
   | { Inicial: { casillas: Capa; visible: boolean } }
   | { Luces: { casillas: Casilla[]; radio: number | null } }
   | { Estilo: { casillas: Capa; bordes: Borde[]; luces: Casilla[]; cambio: CambioEstilo } }
-  | { Borrar: { casillas: Capa; oscuras: Capa; bordes: Borde[]; luces: Casilla[]; muro: EstiloMuro } }
-  | { Mover: { casillas: Capa; oscuras: Capa; bordes: Borde[]; luces: Casilla[]; dx: number; dy: number; muro: EstiloMuro } }
+  | { Borrar: { casillas: Capa; oscuras: Capa; bordes: Borde[]; luces: Casilla[]; muro: EstiloMuro; decorados?: number[] } }
+  | { Mover: { casillas: Capa; oscuras: Capa; bordes: Borde[]; luces: Casilla[]; dx: number; dy: number; muro: EstiloMuro; decorados?: number[] } }
+  /** `id: 0` = uno nuevo (Rust le da el suyo). */
+  | { Decorados: { poner: Decorado[] } }
+  | { QuitarDecorados: { ids: number[] } }
   | { OcultarFuera: boolean }
   | "OlvidarExplorado";
 
@@ -428,11 +455,13 @@ export interface SeleccionMazmorra {
   luces: ReadonlySet<string>;
   /** Claves «x,y» de casillas oscuras. */
   oscuras: ReadonlySet<string>;
+  /** Ids de decorados. */
+  decorados: ReadonlySet<number>;
 }
 
-export const seleccionVacia = (): SeleccionMazmorra => ({ casillas: new Set(), bordes: new Set(), luces: new Set(), oscuras: new Set() });
+export const seleccionVacia = (): SeleccionMazmorra => ({ casillas: new Set(), bordes: new Set(), luces: new Set(), oscuras: new Set(), decorados: new Set() });
 
-export const haySeleccion = (s: SeleccionMazmorra) => s.casillas.size + s.bordes.size + s.luces.size + s.oscuras.size > 0;
+export const haySeleccion = (s: SeleccionMazmorra) => s.casillas.size + s.bordes.size + s.luces.size + s.oscuras.size + s.decorados.size > 0;
 
 /** Lo que tienen en común los elementos seleccionados: cada campo es `null` si hay varios valores distintos o ninguno. */
 export interface EstiloComun {
@@ -519,7 +548,7 @@ export function soloTipo(m: Mazmorra | null | undefined, s: SeleccionMazmorra, t
 export function partesSeleccion(
   m: Mazmorra | null | undefined,
   s: SeleccionMazmorra
-): { casillas: Capa; oscuras: Capa; bordes: Borde[]; luces: Casilla[] } {
+): { casillas: Capa; oscuras: Capa; bordes: Borde[]; luces: Casilla[]; decorados: number[] } {
   const suelo = densa(m?.suelo);
   const oscuro = densa(m?.oscuro);
   const celdas = (claves: Iterable<string>, en: Map<string, number>) =>
@@ -528,7 +557,8 @@ export function partesSeleccion(
     casillas: capaDeCasillas(celdas(s.casillas, suelo)),
     oscuras: capaDeCasillas(celdas(s.oscuras, oscuro)),
     bordes: (m?.muros ?? []).filter((w) => s.bordes.has(claveBorde(w.borde))).map((w) => w.borde),
-    luces: (m?.luces ?? []).filter((l) => s.luces.has(claveCasilla(l.x, l.y))).map((l) => ({ x: l.x, y: l.y }))
+    luces: (m?.luces ?? []).filter((l) => s.luces.has(claveCasilla(l.x, l.y))).map((l) => ({ x: l.x, y: l.y })),
+    decorados: (m?.decorados ?? []).filter((d) => s.decorados.has(d.id)).map((d) => d.id)
   };
 }
 
@@ -545,6 +575,13 @@ export function rangoDeMovimiento(m: Mazmorra | null | undefined, r: Pick<Rejill
   for (const [x, y] of [...casillasDeCapa(parte.casillas), ...casillasDeCapa(parte.oscuras)]) punto(x, y, r.columnas - 1, r.filas - 1);
   for (const l of parte.luces) punto(l.x, l.y, r.columnas - 1, r.filas - 1);
   for (const b of parte.bordes) punto(b.x, b.y, b.vertical ? r.columnas : r.columnas - 1, b.vertical ? r.filas - 1 : r.filas);
+  // Un decorado, por su centro (que no puede salir del mapa): en casillas enteras, como lo demás
+  for (const d of (m?.decorados ?? []).filter((d) => s.decorados.has(d.id))) {
+    rango.dxMin = Math.max(rango.dxMin, Math.ceil(-d.x));
+    rango.dxMax = Math.min(rango.dxMax, Math.floor(r.columnas - d.x));
+    rango.dyMin = Math.max(rango.dyMin, Math.ceil(-d.y));
+    rango.dyMax = Math.min(rango.dyMax, Math.floor(r.filas - d.y));
+  }
   return rango;
 }
 
@@ -563,9 +600,165 @@ export function seleccionMovida(m: Mazmorra | null | undefined, s: SeleccionMazm
     casillas: claves(casillasDeCapa(parte.casillas)),
     oscuras: claves(casillasDeCapa(parte.oscuras)),
     luces: claves(parte.luces.map((l) => [l.x, l.y] as [number, number])),
-    bordes: new Set(parte.bordes.map((b) => claveBorde({ x: b.x + dx, y: b.y + dy, vertical: b.vertical })))
+    bordes: new Set(parte.bordes.map((b) => claveBorde({ x: b.x + dx, y: b.y + dy, vertical: b.vertical }))),
+    decorados: new Set(parte.decorados)
   };
 }
 
 /** ¿Cabe una mazmorra en esta rejilla? (igual que el tope de Rust). */
 export const rejillaAdmiteMazmorra = (r: Pick<RejillaTablero, "columnas" | "filas">) => r.columnas * r.filas <= MAX_CASILLAS_MAPA;
+
+// ---------------------------------------------------------------------------
+// Decorados (imágenes libres)
+// ---------------------------------------------------------------------------
+
+/** Un decorado en px del mapa: centro, tamaño y giro (grados). La casilla puede no ser cuadrada: ancho y alto usan cada una la suya. */
+export function decoradoEnPx(d: Decorado, r: Pick<RejillaTablero, "anchoCasilla" | "altoCasilla">) {
+  return { cx: d.x * r.anchoCasilla, cy: d.y * r.altoCasilla, w: d.ancho * r.anchoCasilla, h: d.alto * r.altoCasilla, rot: d.rotacion };
+}
+
+/** ¿El punto (px del mapa) cae dentro del rectángulo girado del decorado? */
+export function puntoEnDecorado(d: Decorado, r: Pick<RejillaTablero, "anchoCasilla" | "altoCasilla">, x: number, y: number): boolean {
+  const p = decoradoEnPx(d, r);
+  const a = (p.rot * Math.PI) / 180;
+  const dx = x - p.cx;
+  const dy = y - p.cy;
+  // Al sistema del decorado (girar al revés)
+  const lx = dx * Math.cos(a) + dy * Math.sin(a);
+  const ly = -dx * Math.sin(a) + dy * Math.cos(a);
+  return Math.abs(lx) <= p.w / 2 && Math.abs(ly) <= p.h / 2;
+}
+
+/** El decorado de más arriba bajo el punto (px del mapa), o `null`. */
+export function decoradoEnPunto(m: Mazmorra | null | undefined, r: Pick<RejillaTablero, "anchoCasilla" | "altoCasilla">, x: number, y: number): Decorado | null {
+  const ds = ordenDeDibujo(m?.decorados ?? []);
+  for (let i = ds.length - 1; i >= 0; i--) if (puntoEnDecorado(ds[i], r, x, y)) return ds[i];
+  return null;
+}
+
+/** Las cuatro esquinas (px del mapa) del decorado girado, en el sentido del reloj desde la de arriba a la izquierda. */
+export function esquinasDecorado(d: Decorado, r: Pick<RejillaTablero, "anchoCasilla" | "altoCasilla">): { x: number; y: number }[] {
+  const p = decoradoEnPx(d, r);
+  const a = (p.rot * Math.PI) / 180;
+  const [c, s] = [Math.cos(a), Math.sin(a)];
+  return [
+    [-p.w / 2, -p.h / 2],
+    [p.w / 2, -p.h / 2],
+    [p.w / 2, p.h / 2],
+    [-p.w / 2, p.h / 2]
+  ].map(([lx, ly]) => ({ x: p.cx + lx * c - ly * s, y: p.cy + lx * s + ly * c }));
+}
+
+/** Orden de dibujo: `(orden, id)` (igual que Rust). */
+export function ordenDeDibujo(ds: readonly Decorado[]): Decorado[] {
+  return [...ds].sort((a, b) => a.orden - b.orden || a.id - b.id);
+}
+
+/** Los decorados cuyo CENTRO cae en el rectángulo (casillas `x0..=x1`, `y0..=y1`). */
+export function decoradosEnRectangulo(m: Mazmorra | null | undefined, x0: number, y0: number, x1: number, y1: number): number[] {
+  return (m?.decorados ?? []).filter((d) => d.x >= x0 && d.x <= x1 + 1 && d.y >= y0 && d.y <= y1 + 1).map((d) => d.id);
+}
+
+/** Tamaño (casillas) con que nace un decorado de una imagen de `ancho` × `alto` px: su proporción, con el lado largo `lado`. */
+export function tamanoInicialDecorado(ancho: number, alto: number, lado = LADO_INICIAL_DECORADO): { ancho: number; alto: number } {
+  const [w, h] = [Math.max(1, ancho), Math.max(1, alto)];
+  const redondear = (v: number) => Math.max(MIN_LADO_DECORADO, Math.round(v * 1000) / 1000);
+  return w >= h ? { ancho: lado, alto: redondear((lado * h) / w) } : { ancho: redondear((lado * w) / h), alto: lado };
+}
+
+/** El giro normalizado a [0, 360), con una décima. */
+export function normalizarGiro(grados: number): number {
+  const g = Math.round((((grados % 360) + 360) % 360) * 10) / 10;
+  return g >= 360 ? 0 : g;
+}
+
+/** Lo que tienen en común los decorados elegidos (`null` = distintos o ninguno). */
+export function estiloDecorados(ds: readonly Decorado[]): { ancho: number | null; alto: number | null; rotacion: number | null; opacidad: number | null } {
+  return {
+    ancho: unico(ds.map((d) => d.ancho)),
+    alto: unico(ds.map((d) => d.alto)),
+    rotacion: unico(ds.map((d) => d.rotacion)),
+    opacidad: unico(ds.map((d) => d.opacidad))
+  };
+}
+
+type RejillaPx = Pick<RejillaTablero, "anchoCasilla" | "altoCasilla">;
+
+/** Un decorado a partir de su centro, tamaño y giro en px del mapa (lo inverso de `decoradoEnPx`), con los lados dentro de sus topes. */
+function desdePx(d: Decorado, r: RejillaPx, cx: number, cy: number, w: number, h: number, rot: number): Decorado {
+  const lado = (v: number) => Math.round(Math.min(MAX_LADO_DECORADO, Math.max(MIN_LADO_DECORADO, v)) * 1000) / 1000;
+  return { ...d, x: Math.round((cx / r.anchoCasilla) * 1000) / 1000, y: Math.round((cy / r.altoCasilla) * 1000) / 1000, ancho: lado(w / r.anchoCasilla), alto: lado(h / r.altoCasilla), rotacion: normalizarGiro(rot) };
+}
+
+/**
+ * El decorado al arrastrar su esquina `esquina` (0..3 en el sentido del reloj desde arriba a la izquierda, como `esquinasDecorado`)
+ * hasta `p` (px del mapa): la esquina opuesta se queda quieta. Con `libre` cambian ancho y alto por separado; si no, conserva su
+ * proporción.
+ */
+export function escalarDecorado(d: Decorado, r: RejillaPx, esquina: number, p: { x: number; y: number }, libre: boolean): Decorado {
+  const e = esquinasDecorado(d, r);
+  const fija = e[(esquina + 2) % 4];
+  const { w, h, rot } = decoradoEnPx(d, r);
+  const a = (rot * Math.PI) / 180;
+  const [c, s] = [Math.cos(a), Math.sin(a)];
+  // El vector de la esquina fija al puntero, en los ejes del decorado
+  const vx = (p.x - fija.x) * c + (p.y - fija.y) * s;
+  const vy = -(p.x - fija.x) * s + (p.y - fija.y) * c;
+  // Hacia dónde crece desde la esquina fija (la esquina arrastrada está a su derecha/abajo o a su izquierda/arriba)
+  const sx = esquina === 1 || esquina === 2 ? 1 : -1;
+  const sy = esquina >= 2 ? 1 : -1;
+  let nw = Math.max(1, vx * sx);
+  let nh = Math.max(1, vy * sy);
+  if (!libre) {
+    const k = Math.max(nw / w, nh / h);
+    nw = w * k;
+    nh = h * k;
+  }
+  // El centro nuevo: a medio camino de la esquina fija hacia la arrastrada
+  const lx = (sx * nw) / 2;
+  const ly = (sy * nh) / 2;
+  return desdePx(d, r, fija.x + lx * c - ly * s, fija.y + lx * s + ly * c, nw, nh, rot);
+}
+
+/** El decorado girado para que su asa de giro (encima, en el centro de su lado de arriba) apunte a `p`. Con `pasos`, de 15 en 15°. */
+export function girarDecorado(d: Decorado, r: RejillaPx, p: { x: number; y: number }, pasos: boolean): Decorado {
+  const { cx, cy } = decoradoEnPx(d, r);
+  let rot = (Math.atan2(p.y - cy, p.x - cx) * 180) / Math.PI + 90;
+  if (pasos) rot = Math.round(rot / 15) * 15;
+  return { ...d, rotacion: normalizarGiro(rot) };
+}
+
+/** Dónde está el asa de giro del decorado (px del mapa): encima de su lado de arriba, a `separacion` px. */
+export function asaDeGiro(d: Decorado, r: RejillaPx, separacion: number): { x: number; y: number } {
+  const { cx, cy, h, rot } = decoradoEnPx(d, r);
+  const a = (rot * Math.PI) / 180;
+  const dist = h / 2 + separacion;
+  return { x: cx + dist * Math.sin(a), y: cy - dist * Math.cos(a) };
+}
+
+/** Los decorados `ids` desplazados `(dx, dy)` casillas (con decimales), con el centro dentro del mapa. */
+export function decoradosMovidos(
+  ds: readonly Decorado[],
+  ids: ReadonlySet<number>,
+  dx: number,
+  dy: number,
+  r: Pick<RejillaTablero, "columnas" | "filas">
+): Decorado[] {
+  const elegidos = ds.filter((d) => ids.has(d.id));
+  if (!elegidos.length) return [];
+  // El desplazamiento se recorta para que ningún centro salga del mapa (así se mueven todos juntos)
+  const minX = Math.max(...elegidos.map((d) => -d.x));
+  const maxX = Math.min(...elegidos.map((d) => r.columnas - d.x));
+  const minY = Math.max(...elegidos.map((d) => -d.y));
+  const maxY = Math.min(...elegidos.map((d) => r.filas - d.y));
+  const [mx, my] = [Math.min(maxX, Math.max(minX, dx)), Math.min(maxY, Math.max(minY, dy))];
+  const redondear = (v: number) => Math.round(v * 1000) / 1000;
+  return elegidos.map((d) => ({ ...d, x: redondear(d.x + mx), y: redondear(d.y + my) }));
+}
+
+/** La mazmorra con esos decorados sustituidos (por id), para la vista previa. */
+export function conDecorados(m: Mazmorra, cambiados: readonly Decorado[]): Mazmorra {
+  if (!cambiados.length) return m;
+  const por = new Map(cambiados.map((d) => [d.id, d]));
+  return { ...m, decorados: ordenDeDibujo((m.decorados ?? []).map((d) => por.get(d.id) ?? d)) };
+}

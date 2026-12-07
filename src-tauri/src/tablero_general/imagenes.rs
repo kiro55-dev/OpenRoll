@@ -302,6 +302,84 @@ pub fn importar(dir_datos: &Path, origen: &Path, uso: Uso) -> Result<String, Str
     guardar_imagen(dir_datos, &bytes, &ext)
 }
 
+/// Resolución máxima (lado MENOR, px) de una DECORACIÓN (imagen libre del modo creador) estática y animada. PARA EXPERIMENTAR.
+pub const RESOLUCION_MAX_DECORADO: u32 = 1024;
+pub const RESOLUCION_MAX_ANIMACION_DECORADO: u32 = 480;
+
+/// Una imagen del banco de decoraciones ya guardada: su ruta y su tamaño en px.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImagenDecorado {
+    pub ruta: String,
+    pub ancho: u32,
+    pub alto: u32,
+}
+
+/// Importa una imagen del disco para el banco de decoraciones (ver `decorado_desde_bytes`). Bloqueante.
+pub fn importar_decorado(dir_datos: &Path, origen: &Path) -> Result<ImagenDecorado, String> {
+    let ext = origen
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .filter(|e| EXTENSIONES_MAPA.contains(&e.as_str()))
+        .ok_or("Formato de imagen no admitido (png, jpg, webp, gif o bmp)")?;
+    let meta = fs::metadata(origen).map_err(|e| format!("No se puede leer la imagen: {e}"))?;
+    if !meta.is_file() {
+        return Err("La ruta no es un archivo".into());
+    }
+    if meta.len() > MAX_BYTES {
+        return Err(format!("La imagen pesa {} MB; el máximo es {} MB", meta.len() / (1024 * 1024), MAX_BYTES / (1024 * 1024)));
+    }
+    let bytes = fs::read(origen).map_err(|e| format!("No se puede leer la imagen: {e}"))?;
+    decorado_desde_bytes(dir_datos, &bytes, &ext)
+}
+
+/// Guarda una imagen de decoración como WebP: un GIF animado pasa a WebP animado (lado menor ≤ `RESOLUCION_MAX_ANIMACION_DECORADO`);
+/// un WebP animado, o uno con pérdida que ya cabe, se guarda tal cual (sin XMP); lo demás se decodifica, se reduce a
+/// `RESOLUCION_MAX_DECORADO` y se codifica como WebP con pérdida (con transparencia). Un GIF animado que no se puede convertir se
+/// guarda como GIF (el navegador lo anima igual).
+pub fn decorado_desde_bytes(dir_datos: &Path, bytes: &[u8], ext: &str) -> Result<ImagenDecorado, String> {
+    let ext = ext.to_ascii_lowercase();
+    let guardar = |datos: &[u8], ext: &str| -> Result<ImagenDecorado, String> {
+        let (ancho, alto) = dimensiones_de_bytes(datos).ok_or("La imagen está dañada")?;
+        Ok(ImagenDecorado { ruta: guardar_imagen(dir_datos, datos, ext)?, ancho, alto })
+    };
+    if ext == "gif" {
+        match gif_a_webp_animado(bytes, RESOLUCION_MAX_ANIMACION_DECORADO) {
+            Ok(Some(webp)) => return guardar(&webp, "webp"),
+            Ok(None) => {}
+            Err(e) => {
+                eprintln!("[imagenes] el GIF no se convierte a WebP animado ({e}): se guarda tal cual");
+                return guardar(bytes, "gif");
+            }
+        }
+    }
+    if ext == "webp" {
+        let cabe = dimensiones_de_bytes(bytes).is_some_and(|(w, h)| w.min(h) <= RESOLUCION_MAX_DECORADO);
+        if webp_animado(bytes) || (!webp_sin_perdidas(bytes) && cabe) {
+            return guardar(&crate::tablero_general::mapa_exportado::quitar_xmp(bytes), "webp");
+        }
+    }
+    let imagen = crate::tablero_general::miniaturas::decodificar_bytes(bytes).ok_or("No se puede leer la imagen")?;
+    let webp = imagen_a_webp(&reducir_a(imagen, RESOLUCION_MAX_DECORADO)).ok_or("La imagen es demasiado grande para WebP")?;
+    guardar(&webp, "webp")
+}
+
+/// Una imagen de decoración que llega DE FUERA (la de un mapa exportado): entrada NO fiable. Se comprueba como una subida
+/// (`validar_bytes`: tipo real, peso y medidas) y se guarda con `decorado_desde_bytes`.
+pub fn importar_decorado_bytes(dir_datos: &Path, bytes: &[u8]) -> Result<ImagenDecorado, String> {
+    let formato = ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok().and_then(|r| r.format()).ok_or("El archivo no es una imagen")?;
+    let ext = match formato {
+        image::ImageFormat::Png => "png",
+        image::ImageFormat::Jpeg => "jpg",
+        image::ImageFormat::WebP => "webp",
+        image::ImageFormat::Gif => "gif",
+        image::ImageFormat::Bmp => "bmp",
+        _ => return Err("Formato de imagen no admitido".into()),
+    };
+    let ext = validar_bytes(bytes, ext)?;
+    decorado_desde_bytes(dir_datos, bytes, &ext)
+}
+
 /// Escribe la imagen en `<dir_datos>/imagenes/<hash>.<ext>` (si no estaba ya) y devuelve su ruta relativa.
 fn guardar_imagen(dir_datos: &Path, bytes: &[u8], ext: &str) -> Result<String, String> {
     // Un WebP animado lleva su marca en el nombre (ver `EXTENSION_ANIMADA`)
@@ -314,10 +392,19 @@ fn guardar_imagen(dir_datos: &Path, bytes: &[u8], ext: &str) -> Result<String, S
 
     let destino = carpeta.join(&nombre);
     if !destino.exists() {
-        // Temporal + rename: nunca queda una imagen a medias con el nombre definitivo.
-        let tmp = carpeta.join(format!("{nombre}.tmp"));
+        // Temporal + rename: nunca queda una imagen a medias con el nombre definitivo. El temporal es único: varios hilos pueden
+        // guardar la misma imagen a la vez (importación de decoraciones en paralelo)
+        static CONTADOR: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = CONTADOR.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp = carpeta.join(format!("{nombre}.{}-{n}.tmp", std::process::id()));
         fs::write(&tmp, bytes).map_err(|e| format!("No se pudo copiar la imagen: {e}"))?;
-        fs::rename(&tmp, &destino).map_err(|e| format!("No se pudo copiar la imagen: {e}"))?;
+        if let Err(e) = fs::rename(&tmp, &destino) {
+            let _ = fs::remove_file(&tmp);
+            // Otro hilo la acaba de guardar (mismo contenido): vale
+            if !destino.is_file() {
+                return Err(format!("No se pudo copiar la imagen: {e}"));
+            }
+        }
     }
 
     Ok(format!("imagenes/{nombre}"))

@@ -115,7 +115,7 @@ describe("estilo común de lo seleccionado (como en Word)", () => {
     ],
     luces: [{ x: 5, y: 5, radio: 9 }]
   };
-  const sel = (casillas: string[], bordes: string[] = [], luces: string[] = [], oscuras: string[] = []) => ({ casillas: new Set(casillas), bordes: new Set(bordes), luces: new Set(luces), oscuras: new Set(oscuras) });
+  const sel = (casillas: string[], bordes: string[] = [], luces: string[] = [], oscuras: string[] = []) => ({ casillas: new Set(casillas), bordes: new Set(bordes), luces: new Set(luces), oscuras: new Set(oscuras), decorados: new Set<number>() });
 
   it("un valor si todo lo elegido lo comparte; null si hay varios", () => {
     expect(estiloComun(m, sel(["0,0", "1,0"], ["0,0,h"]))).toEqual({ color: "#ff0000", opacidad: 1, grosor: 4, radio: null });

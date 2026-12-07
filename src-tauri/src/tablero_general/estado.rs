@@ -11,6 +11,7 @@
 //  * El orden en disco = el orden de aplicación, porque `registrar` escribe mientras quien
 //    llama tiene cogido el lock del estado.
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 use crate::tablero_general::almacen::Almacen;
@@ -116,6 +117,11 @@ pub enum DeltaPartida {
     MapaCompartido { id: u16, compartido: bool },
     /// Cambia la mazmorra del mapa (modo creador), con los cambios ya resueltos: ver `mazmorra.rs`.
     MazmorraCambiada { id_mapa: u16, cambios: crate::tablero_general::mazmorra::CambiosMazmorra },
+    /// Una imagen entra en el banco de decoraciones (modo creador, herramienta Decorado). Ver `decoraciones.rs`.
+    DecoracionAnadida(crate::tablero_general::decoraciones::Decoracion),
+    DecoracionRenombrada { id: u16, nombre: String },
+    /// Sale del banco (los decorados ya puestos con esa imagen siguen).
+    DecoracionBorrada(u16),
     /// Se abre o se cierra una puerta (todos sus bordes, ya resueltos).
     PuertaAlternada { id_mapa: u16, bordes: Vec<crate::tablero_general::mazmorra::Borde>, abierta: bool },
     /// Empieza la batalla del mapa (ya resuelta: grupos, turno y vuelta 1). Ver `batalla.rs`.
@@ -160,7 +166,8 @@ struct LineaDeltaRef<'a> {
 /// 2: mazmorras (`Mapa.mazmorra`, deltas `MazmorraCambiada` y `PuertaAlternada`).
 /// 3: la luz que emite una instancia (`Instancia.luz`, dentro de `InstanciaModificada`).
 /// 4: el candado de las puertas (`Muro.candado`, dentro de `MazmorraCambiada`).
-pub const VERSION_FORMATO: u32 = 4;
+/// 5: los decorados (`Mazmorra.decorados`) y el banco de decoraciones (`decoraciones`, deltas `Decoracion*`).
+pub const VERSION_FORMATO: u32 = 5;
 
 /// Solo la versión de formato, para leerla aunque el resto del snapshot no se pueda interpretar.
 #[derive(Deserialize)]
@@ -221,6 +228,9 @@ pub struct EstadoPartida {
     /// que no se puede borrar en el momento. Cuentan como referenciadas (`recursos::referencias`).
     #[serde(default)]
     pub imagenes_sustituidas: Vec<String>,
+    /// El banco de decoraciones: las imágenes que el host puede poner como decorado en los mapas (solo el host lo ve).
+    #[serde(default)]
+    pub decoraciones: Vec<crate::tablero_general::decoraciones::Decoracion>,
     /// Jugadores registrados (sin el host). Sus ids son los de `Entidad.propietarios`.
     #[serde(default)]
     pub jugadores: Vec<Jugador>,
@@ -321,6 +331,7 @@ impl Default for EstadoPartida {
             historial_tiradas: Vec::new(),
             papelera: Vec::new(),
             imagenes_sustituidas: Vec::new(),
+            decoraciones: Vec::new(),
             jugadores: Vec::new(),
             macros: Vec::new(),
             asociaciones_macro: Vec::new(),
@@ -450,9 +461,7 @@ impl EstadoPartida {
             DeltaPartida::MapaModificado(mapa) => {
                 if let Some(pos) = self.mapas.iter().position(|m| m.id == mapa.id) {
                     if let Some(vieja) = self.mapas[pos].url_imagen_fondo.clone().filter(|v| mapa.url_imagen_fondo.as_ref() != Some(v)) {
-                        if !self.imagenes_sustituidas.contains(&vieja) {
-                            self.imagenes_sustituidas.push(vieja);
-                        }
+                        self.sustituir_imagen(vieja);
                     }
                     self.mapas[pos] = mapa.clone();
 
@@ -711,7 +720,37 @@ impl EstadoPartida {
             }
             DeltaPartida::MazmorraCambiada { id_mapa, cambios } => {
                 if let Some(m) = self.mapas.iter_mut().find(|m| m.id == *id_mapa) {
+                    // La imagen de un decorado que se quita espera a la papelera, como un fondo sustituido: el webview la puede
+                    // tener abierta, y un Ctrl+Z del modo creador la vuelve a necesitar.
+                    let antes: Vec<String> = if cambios.toca_decorados() {
+                        crate::tablero_general::mazmorra::rutas_de_decorados(m).map(str::to_string).collect()
+                    } else {
+                        vec![]
+                    };
                     crate::tablero_general::mazmorra::aplicar(m, cambios);
+                    if !antes.is_empty() {
+                        let quedan: HashSet<&str> = crate::tablero_general::mazmorra::rutas_de_decorados(m).collect();
+                        let idas: Vec<String> = antes.into_iter().filter(|r| !quedan.contains(r.as_str())).collect();
+                        for r in idas {
+                            self.sustituir_imagen(r);
+                        }
+                    }
+                }
+            }
+            DeltaPartida::DecoracionAnadida(d) => {
+                if !self.decoraciones.iter().any(|x| x.id == d.id) {
+                    self.decoraciones.push(d.clone());
+                }
+            }
+            DeltaPartida::DecoracionRenombrada { id, nombre } => {
+                if let Some(d) = self.decoraciones.iter_mut().find(|d| d.id == *id) {
+                    d.nombre = nombre.clone();
+                }
+            }
+            DeltaPartida::DecoracionBorrada(id) => {
+                if let Some(pos) = self.decoraciones.iter().position(|d| d.id == *id) {
+                    let d = self.decoraciones.remove(pos);
+                    self.sustituir_imagen(d.ruta);
                 }
             }
             DeltaPartida::PuertaAlternada { id_mapa, bordes, abierta } => {
@@ -761,6 +800,13 @@ impl EstadoPartida {
     /// lleva valor actual lo que sigue teniendo máximo.
     /// Mete dentro de su mapa las instancias colocadas que cumplan `filtro` (tras cambiar la rejilla,
     /// el tamaño del mapa o el cuerpo de la ficha).
+    /// Una imagen que deja de usarse espera a la papelera (`imagenes_sustituidas`): ver `MapaModificado`.
+    fn sustituir_imagen(&mut self, ruta: String) {
+        if !self.imagenes_sustituidas.contains(&ruta) {
+            self.imagenes_sustituidas.push(ruta);
+        }
+    }
+
     fn reencajar_instancias(&mut self, filtro: impl Fn(&Instancia) -> bool) {
         for inst in self.instancias_activas.iter_mut().filter(|i| filtro(i)) {
             let (Coordenada::Casilla(c), Some(id_mapa)) = (inst.coordenadas, inst.id_mapa) else { continue };

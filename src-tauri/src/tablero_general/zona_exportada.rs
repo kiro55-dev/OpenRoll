@@ -63,7 +63,7 @@ fn archivo_valido(s: &str) -> bool {
 }
 
 /// Escribe en `salida` el tar de la zona `nombre` con sus `mapas` (ya en su orden). Cada mapa va como lo exporta `mapa_exportado::exportar`.
-pub fn escribir<W: Write>(dir_datos: &Path, nombre: &str, mapas: &[Mapa], salida: W) -> Result<(), String> {
+pub fn escribir<W: Write>(dir_datos: &Path, nombre: &str, mapas: &[Mapa], nombres: &mapa_exportado::NombresDecoraciones, salida: W) -> Result<(), String> {
     if mapas.is_empty() {
         return Err("La zona no tiene ningún mapa que exportar".into());
     }
@@ -81,7 +81,7 @@ pub fn escribir<W: Write>(dir_datos: &Path, nombre: &str, mapas: &[Mapa], salida
     anadir(&mut tar, ARCHIVO_MANIFIESTO, &json)?;
     for (i, mapa) in mapas.iter().enumerate() {
         // Un mapa cada vez: no se juntan todos los fondos en memoria
-        let bytes = mapa_exportado::exportar(dir_datos, mapa).map_err(|e| format!("Mapa «{}»: {e}", mapa.nombre))?;
+        let bytes = mapa_exportado::exportar(dir_datos, mapa, nombres).map_err(|e| format!("Mapa «{}»: {e}", mapa.nombre))?;
         anadir(&mut tar, &archivo_de(i), &bytes)?;
     }
     tar.finish().map_err(|e| format!("No se pudo escribir la zona: {e}"))
@@ -184,7 +184,7 @@ mod tests {
     fn tar_de(zona: &str, mapas: &[Mapa]) -> Vec<u8> {
         let dir = dir_temporal("zona_exportada");
         let mut v = Vec::new();
-        escribir(&dir, zona, mapas, &mut v).unwrap();
+        escribir(&dir, zona, mapas, &Default::default(), &mut v).unwrap();
         v
     }
 
@@ -240,9 +240,9 @@ mod tests {
     #[test]
     fn no_se_escribe_una_zona_vacia_ni_con_demasiados_mapas() {
         let dir = dir_temporal("zona_limites");
-        assert!(escribir(&dir, "Z", &[], Vec::new()).is_err());
+        assert!(escribir(&dir, "Z", &[], &Default::default(), Vec::new()).is_err());
         let muchos: Vec<Mapa> = (0..=MAX_MAPAS as u16).map(|i| mapa(i, "x")).collect();
-        assert!(escribir(&dir, "Z", &muchos, Vec::new()).is_err());
+        assert!(escribir(&dir, "Z", &muchos, &Default::default(), Vec::new()).is_err());
     }
 
     #[test]

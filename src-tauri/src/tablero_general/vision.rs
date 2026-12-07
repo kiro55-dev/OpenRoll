@@ -421,10 +421,8 @@ pub fn en_lo_descubierto(est: &EstadoPartida, inst: &Instancia) -> bool {
 pub fn afecta(delta: &DeltaPartida) -> bool {
     use DeltaPartida as D;
     match delta {
-        D::MazmorraCambiada { cambios, .. } => {
-            let solo_explorar = CambiosMazmorra { explorado_poner: vec![], ..cambios.clone() };
-            !solo_explorar.vacio()
-        }
+        // Lo explorado y los decorados no cambian lo que ve nadie
+        D::MazmorraCambiada { cambios, .. } => !cambios.solo_decorados(),
         D::InstanciaCreada(..)
         | D::InstanciaModificada(..)
         | D::InstanciaBorrada(..)
@@ -554,6 +552,16 @@ pub fn vista_mazmorra(m: &Mazmorra, v: &VisionMapa) -> Mazmorra {
     } else {
         capa_de(suelo.keys().map(|&(y, x)| (x, y)).filter(|c| !descubierto.contains(c)))
     };
+    // Decorados: los que tocan algo visto o a la vista (fuera de la mazmorra y no a oscuras); con «negro fuera», solo los que tocan
+    // suelo descubierto (fuera todo es negro). La niebla y los velos tapan lo demás
+    let decorados = m
+        .decorados
+        .iter()
+        .filter(|d| {
+            d.casillas(r).any(|c| if m.ocultar_fuera { descubierto.contains(&c) } else { visto.contains(&c) || v.a_la_vista(c) })
+        })
+        .cloned()
+        .collect();
     Mazmorra {
         suelo: de_densa(&suelo_visto),
         oscuro,
@@ -561,6 +569,7 @@ pub fn vista_mazmorra(m: &Mazmorra, v: &VisionMapa) -> Mazmorra {
         explorado,
         muros,
         luces: vec![],
+        decorados,
         ocultar_fuera: m.ocultar_fuera,
         visible: capa_de(visibles.into_iter()),
         niebla,
@@ -656,6 +665,26 @@ mod tests {
         // Sin «negro fuera», cualquier sitio
         let est = estado_con(Mazmorra { ocultar_fuera: false, ..m }, vec![]);
         assert!(en_lo_descubierto(&est, &ficha(1, 8, 0, 0, vec![1])));
+    }
+
+    #[test]
+    fn a_los_jugadores_solo_les_llegan_los_decorados_de_lo_visto() {
+        use crate::tablero_general::mazmorra::Decorado;
+        let deco = |id, x, y| Decorado { id, ruta: "imagenes/a.webp".into(), x, y, ancho: 1.0, alto: 1.0, rotacion: 0.0, opacidad: 255, orden: 0 };
+        // Suelo en x 0..9 con una pared en x = 5: la ficha en (2, 3) no ve la sala de la derecha
+        let muros = (0..8).map(|y| muro(5, y, true)).collect();
+        let m = Mazmorra {
+            suelo: todo(0, 9, 0, 6),
+            muros,
+            decorados: vec![deco(1, 1.5, 1.5), deco(2, 7.5, 3.5), deco(3, 2.5, 7.5)],
+            ..Default::default()
+        };
+        let v = calcular(&mapa_con(m.clone()), &[ficha(1, 2, 3, 0, vec![1])]).unwrap();
+        let ids = |m: &Mazmorra| m.decorados.iter().map(|d| d.id).collect::<Vec<_>>();
+        assert_eq!(ids(&vista_mazmorra(&m, &v)), vec![1, 3], "la sala sin ver no manda su decorado; fuera de la mazmorra sí");
+        // Con «negro fuera», lo de fuera de la mazmorra tampoco sale
+        let negro = Mazmorra { ocultar_fuera: true, ..m };
+        assert_eq!(ids(&vista_mazmorra(&negro, &v)), vec![1]);
     }
 
     #[test]

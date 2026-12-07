@@ -1281,6 +1281,14 @@ pub fn editar_mazmorra_en(id_mapa: u16, edicion: &EdicionMazmorra, state: &AppSt
     let mut est = state.lock();
     let mapa = est.mapas.iter().find(|m| m.id == id_mapa).ok_or("Ese mapa no existe")?;
     let cambios = mazmorra::resolver(mapa, edicion)?;
+    // Un decorado nuevo o que cambia de imagen tiene que nombrar una imagen que existe (la del banco)
+    let dir = state.almacen.dir();
+    let ya: HashSet<&str> = mazmorra::rutas_de_decorados(mapa).collect();
+    for d in cambios.decorados_poner.iter().filter(|d| !ya.contains(d.ruta.as_str())) {
+        if !archivos::ruta_segura(&dir, &d.ruta, &["imagenes"]).is_ok_and(|p| p.is_file()) {
+            return Err("La imagen de ese decorado no existe".into());
+        }
+    }
     registrar_mazmorra_deshacible(&mut est, &state.almacen, id_mapa, cambios);
     est.mapas.iter().find(|m| m.id == id_mapa).cloned().ok_or_else(|| "Ese mapa no existe".into())
 }
@@ -1344,6 +1352,16 @@ pub fn cargar_mapa_exportado_en(
     con_nombre: bool,
     state: &AppState,
 ) -> Result<Mapa, String> {
+    // Las imágenes de los decorados se guardan antes de tomar el candado (disco); los decorados pasan a nombrar las guardadas
+    let imagenes = mapa_exportado::guardar_imagenes(&state.almacen.dir(), datos);
+    let mazmorra_traida = datos.mazmorra.clone().map(|mut m| {
+        m.decorados = m
+            .decorados
+            .into_iter()
+            .filter_map(|d| imagenes.get(&d.ruta).map(|(img, _)| mazmorra::Decorado { ruta: img.ruta.clone(), ..d }))
+            .collect();
+        m
+    });
     let mut est = state.lock();
     let actual = est.mapas.iter().find(|m| m.id == id_mapa).cloned().ok_or("Ese mapa no existe")?;
     // Todo se comprueba ANTES de registrar nada: si algo no vale, el mapa se queda como estaba
@@ -1359,7 +1377,7 @@ pub fn cargar_mapa_exportado_en(
         }
     }
     tablero::validar_mapa(&nuevo)?;
-    let cambios = match &datos.mazmorra {
+    let cambios = match &mazmorra_traida {
         Some(m) => {
             let importada = mazmorra::validar_importada(Rejilla::de(&nuevo), m)?;
             let antes = actual.mazmorra.clone().unwrap_or_default();
@@ -1376,6 +1394,13 @@ pub fn cargar_mapa_exportado_en(
         registrar(&mut est, &state.almacen, DeltaPartida::MapaModificado(nuevo));
     }
     registrar_mazmorra_deshacible(&mut est, &state.almacen, id_mapa, cambios);
+    // Las imágenes que usan sus decorados entran también en el banco (si ya estaban, no se repiten; con el banco lleno, no entran)
+    let usadas: HashSet<String> = mazmorra_traida.iter().flat_map(|m| m.decorados.iter().map(|d| d.ruta.clone())).collect();
+    let mut nuevas: Vec<_> = imagenes.values().filter(|(img, _)| usadas.contains(&img.ruta)).collect();
+    nuevas.sort_by(|a, b| a.0.ruta.cmp(&b.0.ruta));
+    for (img, nombre) in nuevas {
+        let _ = crate::tablero_general::decoraciones::anadir_al_banco(&mut est, &state.almacen, img, nombre);
+    }
     est.mapas.iter().find(|m| m.id == id_mapa).cloned().ok_or_else(|| "Ese mapa no existe".into())
 }
 
@@ -1383,14 +1408,22 @@ pub fn cargar_mapa_exportado_en(
 #[tauri::command]
 pub async fn exportar_mapa(id_mapa: u16, destino: String, state: State<'_, AppState>) -> Result<(), String> {
     let dir = state.almacen.dir().to_path_buf();
-    let mapa = state.lock().mapas.iter().find(|m| m.id == id_mapa).cloned().ok_or("Ese mapa no existe")?;
-    tauri::async_runtime::spawn_blocking(move || exportar_mapa_a(&dir, &mapa, Path::new(&destino)))
+    let (mapa, nombres) = {
+        let est = state.lock();
+        (est.mapas.iter().find(|m| m.id == id_mapa).cloned().ok_or("Ese mapa no existe")?, nombres_decoraciones(&est))
+    };
+    tauri::async_runtime::spawn_blocking(move || exportar_mapa_a(&dir, &mapa, &nombres, Path::new(&destino)))
         .await
         .map_err(|e| format!("No se pudo exportar el mapa: {e}"))?
 }
 
-fn exportar_mapa_a(dir: &Path, mapa: &Mapa, destino: &Path) -> Result<(), String> {
-    let bytes = mapa_exportado::exportar(dir, mapa)?;
+/// El nombre en el banco de cada imagen de decoración (para exportarlo con el mapa).
+fn nombres_decoraciones(est: &EstadoPartida) -> mapa_exportado::NombresDecoraciones {
+    est.decoraciones.iter().map(|d| (d.ruta.clone(), d.nombre.clone())).collect()
+}
+
+fn exportar_mapa_a(dir: &Path, mapa: &Mapa, nombres: &mapa_exportado::NombresDecoraciones, destino: &Path) -> Result<(), String> {
+    let bytes = mapa_exportado::exportar(dir, mapa, nombres)?;
     let mut destino = destino.to_path_buf();
     if !destino.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("webp")) {
         destino.set_extension("webp");
@@ -1414,19 +1447,19 @@ fn exportar_mapa_a(dir: &Path, mapa: &Mapa, destino: &Path) -> Result<(), String
 #[tauri::command]
 pub async fn exportar_zona(id_zona: u16, destino: String, state: State<'_, AppState>) -> Result<(), String> {
     let dir = state.almacen.dir().to_path_buf();
-    let (zona, mapas) = {
+    let (zona, mapas, nombres) = {
         let est = state.lock();
         let zona = est.zonas.iter().find(|z| z.id == id_zona).cloned().ok_or("Esa zona no existe")?;
         let mut mapas: Vec<Mapa> = est.mapas.iter().filter(|m| m.id_zona == id_zona).cloned().collect();
         mapas.sort_by_key(|m| m.orden);
-        (zona, mapas)
+        (zona, mapas, nombres_decoraciones(&est))
     };
-    tauri::async_runtime::spawn_blocking(move || exportar_zona_a(&dir, &zona.nombre, &mapas, Path::new(&destino)))
+    tauri::async_runtime::spawn_blocking(move || exportar_zona_a(&dir, &zona.nombre, &mapas, &nombres, Path::new(&destino)))
         .await
         .map_err(|e| format!("No se pudo exportar la zona: {e}"))?
 }
 
-fn exportar_zona_a(dir: &Path, nombre: &str, mapas: &[Mapa], destino: &Path) -> Result<(), String> {
+fn exportar_zona_a(dir: &Path, nombre: &str, mapas: &[Mapa], nombres: &mapa_exportado::NombresDecoraciones, destino: &Path) -> Result<(), String> {
     let mut destino = destino.to_path_buf();
     if !destino.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("tar")) {
         destino.set_extension("tar");
@@ -1437,7 +1470,7 @@ fn exportar_zona_a(dir: &Path, nombre: &str, mapas: &[Mapa], destino: &Path) -> 
     let tmp = PathBuf::from(tmp);
     let escrito = std::fs::File::create(&tmp)
         .map_err(|e| format!("No se pudo guardar la zona: {e}"))
-        .and_then(|f| zona_exportada::escribir(dir, nombre, mapas, std::io::BufWriter::new(f)));
+        .and_then(|f| zona_exportada::escribir(dir, nombre, mapas, nombres, std::io::BufWriter::new(f)));
     if let Err(e) = escrito {
         let _ = std::fs::remove_file(&tmp);
         return Err(e);
@@ -2507,6 +2540,53 @@ mod tests_partidas {
     }
 
     #[test]
+    fn un_mapa_exportado_lleva_las_imagenes_de_sus_decorados_y_entran_en_el_banco() {
+        use crate::tablero_general::mazmorra::{Decorado, EdicionMazmorra};
+        let origen = estado_en_a("decorados_origen");
+        let mapa = Mapa {
+            id: 1, id_zona: 1, nombre: "Sala".into(), url_imagen_fondo: None, ancho: 400, alto: 200, rejilla: 40,
+            color_opacidad: vec![255, 255, 255, 76], grosor: 1, orden: 0, compartido: false, batalla: None, mazmorra: None,
+        };
+        procesar_delta(&origen, DeltaPartida::MapaCreado(zona(1), mapa));
+        // Una imagen al banco y dos decorados con ella, y uno con una imagen que ya no está
+        let carpeta = crate::tablero_general::almacen::pruebas::dir_temporal("decorados_png");
+        std::fs::create_dir_all(&carpeta).unwrap();
+        let png = carpeta.join("Mesa.png");
+        image::RgbaImage::from_pixel(30, 20, image::Rgba([200, 10, 10, 128])).save(&png).unwrap();
+        let banco = crate::tablero_general::decoraciones::importar_en(&origen, 1, &[png], &|_| {});
+        let ruta = banco[0].decoracion.clone().unwrap().ruta;
+        let deco = |x: f32, ruta: &str| Decorado { id: 0, ruta: ruta.into(), x, y: 2.0, ancho: 1.5, alto: 1.0, rotacion: 30.0, opacidad: 200, orden: 0 };
+        let poner = EdicionMazmorra::Decorados { poner: vec![deco(1.0, &ruta), deco(3.0, &ruta)] };
+        editar_mazmorra_en(1, &poner, &origen).unwrap();
+        // Una imagen que no existe no se puede poner desde el editor…
+        let falta = EdicionMazmorra::Decorados { poner: vec![deco(5.0, "imagenes/noesta.webp")] };
+        assert!(editar_mazmorra_en(1, &falta, &origen).is_err());
+        // …pero puede quedar uno así (p. ej. la imagen se perdió): al exportar se omite
+        let suelto = mazmorra::CambiosMazmorra { decorados_poner: vec![Decorado { id: 50, ..deco(5.0, "imagenes/noesta.webp") }], ..Default::default() };
+        procesar_delta(&origen, DeltaPartida::MazmorraCambiada { id_mapa: 1, cambios: suelto });
+        let (mapa, nombres) = {
+            let est = origen.lock();
+            (est.mapas[0].clone(), nombres_decoraciones(&est))
+        };
+        let webp = mapa_exportado::exportar(&origen.almacen.dir(), &mapa, &nombres).unwrap();
+        let datos = mapa_exportado::leer(&webp).unwrap().unwrap();
+        assert_eq!(datos.imagenes.len(), 1, "cada imagen una vez, y la que no está se omite");
+        assert_eq!(datos.imagenes[0].nombre, "Mesa");
+
+        // En otra partida: los decorados nombran la imagen guardada allí y la imagen entra en el banco con su nombre
+        let destino = estado_en_a("decorados_destino");
+        let vacio = Mapa { mazmorra: None, ..mapa.clone() };
+        procesar_delta(&destino, DeltaPartida::MapaCreado(zona(1), vacio));
+        let importado = cargar_mapa_exportado_en(1, &datos, false, &destino).unwrap();
+        let decorados = importado.mazmorra.unwrap().decorados;
+        assert_eq!(decorados.len(), 2, "el de la imagen que faltaba no entra");
+        assert!(decorados.iter().all(|d| destino.almacen.dir().join(&d.ruta).is_file() && d.rotacion == 30.0 && d.opacidad == 200));
+        let est = destino.lock();
+        assert_eq!(est.decoraciones.len(), 1);
+        assert_eq!((est.decoraciones[0].nombre.as_str(), est.decoraciones[0].ruta.as_str()), ("Mesa", decorados[0].ruta.as_str()));
+    }
+
+    #[test]
     fn una_zona_se_exporta_a_un_tar_y_se_importa_como_zona_nueva_con_todos_sus_mapas() {
         use crate::tablero_general::mazmorra::{Mazmorra, Tramo};
         let origen = estado_en_a("zona_origen");
@@ -2531,7 +2611,7 @@ mod tests_partidas {
         let carpeta = crate::tablero_general::almacen::pruebas::dir_temporal("zona_tar");
         std::fs::create_dir_all(&carpeta).unwrap();
         let tar = carpeta.join("zona");
-        exportar_zona_a(&origen.almacen.dir(), "Mazmorra del rey", &mapas, &tar).unwrap(); // sin extensión: se le pone .tar
+        exportar_zona_a(&origen.almacen.dir(), "Mazmorra del rey", &mapas, &Default::default(), &tar).unwrap(); // sin extensión: se le pone .tar
         let tar = carpeta.join("zona.tar");
         assert!(tar.exists() && !carpeta.join("zona.tar.tmp").exists());
 
@@ -2559,7 +2639,7 @@ mod tests_partidas {
             id: 1, id_zona: 1, nombre: "Bueno".into(), url_imagen_fondo: None, ancho: 200, alto: 100, rejilla: 50,
             color_opacidad: vec![255, 255, 255, 76], grosor: 1, orden: 0, compartido: false, batalla: None, mazmorra: None,
         };
-        let webp = mapa_exportado::exportar(&origen.almacen.dir(), &bueno).unwrap();
+        let webp = mapa_exportado::exportar(&origen.almacen.dir(), &bueno, &Default::default()).unwrap();
         let tar = |entradas: Vec<(&str, Vec<u8>)>| {
             let mut t = tar::Builder::new(Vec::new());
             let manifiesto = ZonaExportada {

@@ -12,6 +12,7 @@ import { EVENTO_PARTIDA_CAMBIADA, invoke, listen } from "$lib/backend";
 import type { PartesCambiadas } from "$lib/red/replica";
 import { iniciarImagenes, importarImagen } from "$lib/imagenes";
 import { miniaturas } from "$lib/miniaturas.svelte";
+import { decoraciones } from "$lib/decoraciones.svelte";
 import { conversionImagen } from "$lib/conversionImagen.svelte";
 import { enviarAviso, avisoFoco } from "$lib/avisosTablero";
 import { desplazarGrupo, disposicionEnCuadricula, encajar, ladosInstancia, rejillaDe, tamanoCuerpo, type Lados } from "$lib/tablero";
@@ -756,6 +757,7 @@ class Partida {
     this.#ultimaConFoco = null;
     this.rejilla = { ...REJILLA_DEFECTO };
     miniaturas.limpiar(); // sus URLs llevan dentro la carpeta de la partida anterior
+    decoraciones.limpiar(); // el banco de decoraciones es de la partida
     await this.iniciar();
   }
 

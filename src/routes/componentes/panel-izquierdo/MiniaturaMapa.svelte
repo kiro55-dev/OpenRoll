@@ -1,8 +1,16 @@
 <!-- src/routes/componentes/panel-izquierdo/MiniaturaMapa.svelte -->
 <!-- La miniatura de un mapa CON mazmorra (solo el host): la de su imagen de fondo, si la tiene, y encima la mazmorra a escala. Sin
-     imagen, solo la mazmorra (en lugar del emoji). A los jugadores nunca se les enseña: no deben saber su forma de antemano. -->
+     imagen, solo la mazmorra (en lugar del emoji). A los jugadores nunca se les enseña: no deben saber su forma de antemano.
+     Los decorados se dibujan entre el suelo y los muros, en cuanto su imagen está cargada (una animación, quieta). -->
+<script lang="ts" module>
+  /** Las imágenes de los decorados ya cargadas, compartidas por todas las miniaturas (por ruta). */
+  const cargadas = new Map<string, HTMLImageElement>();
+  const pedidas = new Set<string>();
+</script>
+
 <script lang="ts">
   import type { Mapa } from "$lib/partida.svelte";
+  import { urlDeImagen } from "$lib/imagenes";
   import { rejillaDe } from "$lib/tablero";
   import { cajaContenida, cajaSobreMiniatura, dibujarMazmorraEn } from "$lib/dibujoMazmorra";
 
@@ -11,8 +19,27 @@
   let ancho = $state(0);
   let alto = $state(0);
   let canvas = $state<HTMLCanvasElement | null>(null);
+  /** Sube al cargar la imagen de un decorado: se vuelve a dibujar. */
+  let nuevas = $state(0);
+
+  // Pide las imágenes de los decorados que aún no están
+  $effect(() => {
+    for (const d of mapa.mazmorra?.decorados ?? []) {
+      if (cargadas.has(d.ruta) || pedidas.has(d.ruta)) continue;
+      pedidas.add(d.ruta);
+      const img = new Image();
+      img.onload = () => {
+        cargadas.set(d.ruta, img);
+        pedidas.delete(d.ruta);
+        nuevas++;
+      };
+      img.onerror = () => pedidas.delete(d.ruta);
+      img.src = urlDeImagen(d.ruta);
+    }
+  });
 
   $effect(() => {
+    void nuevas;
     const m = mapa.mazmorra;
     const [w, h] = [ancho, alto];
     if (!canvas || !w || !h) return;
@@ -26,7 +53,7 @@
     if (!m) return;
     const r = rejillaDe(mapa.ancho, mapa.alto, mapa.rejilla);
     const caja = imagen ? cajaSobreMiniatura(mapa.ancho, mapa.alto, w, h) : cajaContenida(mapa.ancho, mapa.alto, w, h);
-    dibujarMazmorraEn(ctx, m, r, caja);
+    dibujarMazmorraEn(ctx, m, r, caja, cargadas);
   });
 </script>
 

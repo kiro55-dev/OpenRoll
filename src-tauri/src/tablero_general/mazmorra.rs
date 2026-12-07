@@ -33,6 +33,15 @@ pub const MAX_BORDES_EDICION: usize = 20_000;
 pub const MAX_RADIO_LUZ: u16 = 1000;
 /// Grosor máximo de un muro (px de la imagen del mapa).
 pub const MAX_GROSOR_MURO: u8 = 20;
+/// Decorados (imágenes libres) como mucho en un mapa.
+pub const MAX_DECORADOS: usize = 500;
+/// Lado máximo y mínimo de un decorado, en casillas.
+pub const MAX_LADO_DECORADO: f32 = 100.0;
+pub const MIN_LADO_DECORADO: f32 = 0.1;
+/// Límite del `orden` de un decorado (en los dos sentidos).
+pub const MAX_ORDEN_DECORADO: i32 = 1_000_000;
+/// Longitud máxima de la ruta de la imagen de un decorado.
+const MAX_RUTA_DECORADO: usize = 200;
 
 // ========================================================
 // CAPAS EN TRAMOS
@@ -172,6 +181,103 @@ pub struct Luz {
     pub radio: u16,
 }
 
+/// Un DECORADO: una imagen puesta libremente sobre el mapa (no va por casillas). Todo en casillas CON DECIMALES, como el resto de
+/// la mazmorra, así sigue a los muros si cambia la rejilla o el fondo: `x`, `y` es su centro, `ancho` × `alto` su tamaño sin girar.
+/// Guarda la RUTA de la imagen (`imagenes/…`), no la decoración del banco de la que salió: quitarla del banco no rompe los que ya están
+/// puestos, y el mapa se exporta solo. Se dibuja entre el suelo y la niebla (los velos, el negro de fuera y los muros van encima).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Decorado {
+    pub id: u32,
+    pub ruta: String,
+    pub x: f32,
+    pub y: f32,
+    pub ancho: f32,
+    pub alto: f32,
+    /// Grados en el sentido del reloj, en [0, 360).
+    #[serde(default)]
+    pub rotacion: f32,
+    #[serde(default = "opacidad_entera")]
+    pub opacidad: u8,
+    /// Se dibujan por `(orden, id)`: más alto, más arriba.
+    #[serde(default)]
+    pub orden: i32,
+}
+
+fn opacidad_entera() -> u8 {
+    255
+}
+
+impl Decorado {
+    /// La caja (ya girada) que ocupa, en casillas: `(x0, y0, x1, y1)`.
+    pub fn caja(&self) -> (f32, f32, f32, f32) {
+        let (s, c) = self.rotacion.to_radians().sin_cos();
+        let mx = (self.ancho * c.abs() + self.alto * s.abs()) / 2.0;
+        let my = (self.ancho * s.abs() + self.alto * c.abs()) / 2.0;
+        (self.x - mx, self.y - my, self.x + mx, self.y + my)
+    }
+
+    /// Las casillas `(x, y)` del mapa que toca su caja girada.
+    pub fn casillas(&self, r: Rejilla) -> impl Iterator<Item = (u16, u16)> {
+        let (x0, y0, x1, y1) = self.caja();
+        // Un margen mínimo para que un borde justo en la línea (o el error de un seno) no toque la casilla de al lado
+        const E: f32 = 1e-3;
+        let a = |v: f32, max: u16| ((v + E).floor().max(0.0) as u32).min(u32::from(max)) as u16;
+        let b = |v: f32, max: u16| ((v - E).ceil().max(0.0) as u32).min(u32::from(max)) as u16;
+        let (cx0, cx1, cy0, cy1) = (a(x0, r.columnas), b(x1, r.columnas), a(y0, r.filas), b(y1, r.filas));
+        (cy0..cy1).flat_map(move |y| (cx0..cx1).map(move |x| (x, y)))
+    }
+}
+
+/// La ruta de la imagen de un decorado tiene la forma de las que guarda `imagenes.rs`: `imagenes/<nombre>.<ext>` sin carpetas ni `..`.
+pub fn ruta_decorado_valida(ruta: &str) -> bool {
+    let Some(nombre) = ruta.strip_prefix("imagenes/") else { return false };
+    ruta.len() <= MAX_RUTA_DECORADO
+        && !nombre.is_empty()
+        && !nombre.starts_with('.')
+        && !nombre.contains("..")
+        && nombre.contains('.')
+        && nombre.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+/// Comprueba un decorado contra la rejilla y lo deja con los números limpios (redondeados, giro en [0, 360)).
+fn decorado_limpio(r: Rejilla, d: &Decorado) -> Result<Decorado, String> {
+    let numeros = [d.x, d.y, d.ancho, d.alto, d.rotacion];
+    if numeros.iter().any(|n| !n.is_finite()) {
+        return Err("Un decorado tiene un número que no vale".into());
+    }
+    if !ruta_decorado_valida(&d.ruta) {
+        return Err("La imagen de un decorado no es válida".into());
+    }
+    if d.x < 0.0 || d.y < 0.0 || d.x > f32::from(r.columnas) || d.y > f32::from(r.filas) {
+        return Err("Un decorado tiene el centro fuera del mapa".into());
+    }
+    for lado in [d.ancho, d.alto] {
+        if !(MIN_LADO_DECORADO..=MAX_LADO_DECORADO).contains(&lado) {
+            return Err(format!("El tamaño de un decorado va de {MIN_LADO_DECORADO} a {MAX_LADO_DECORADO} casillas"));
+        }
+    }
+    if d.orden.abs() > MAX_ORDEN_DECORADO {
+        return Err("El orden de un decorado no vale".into());
+    }
+    // Dividir por la potencia de 10 (y no multiplicar por el paso) da el f32 más cercano: 3.5 y no 3.5000002
+    let redondear = |v: f32, por: f32| (v * por).round() / por;
+    let mut rotacion = redondear(d.rotacion.rem_euclid(360.0), 10.0);
+    if rotacion >= 360.0 {
+        rotacion = 0.0;
+    }
+    Ok(Decorado {
+        id: d.id,
+        ruta: d.ruta.clone(),
+        x: redondear(d.x, 1000.0),
+        y: redondear(d.y, 1000.0),
+        ancho: redondear(d.ancho, 1000.0),
+        alto: redondear(d.alto, 1000.0),
+        rotacion,
+        opacidad: d.opacidad,
+        orden: d.orden,
+    })
+}
+
 /// La mazmorra (y la luz) de un mapa. `Mapa.mazmorra` es `None` mientras no tenga nada. Una casilla mide un metro: la visión
 /// nocturna de las fichas y el radio de las luces (en metros) son casillas. (Las partidas de antes guardaban `metros_casilla`;
 /// serde lo ignora al leerlas.)
@@ -193,6 +299,9 @@ pub struct Mazmorra {
     pub muros: Vec<Muro>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub luces: Vec<Luz>,
+    /// Imágenes libres sobre el mapa, en orden de dibujo (`(orden, id)`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub decorados: Vec<Decorado>,
     /// Lo que no es mazmorra se ve negro, como si no existiera (dentro, el suelo con transparencia deja ver el fondo).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ocultar_fuera: bool,
@@ -260,11 +369,16 @@ pub enum EdicionMazmorra {
     Luces { casillas: Vec<Casilla>, radio: Option<u16> },
     /// Cambia el estilo de lo seleccionado: el suelo de esas casillas, los muros de esos bordes y las luces de esas casillas.
     Estilo { casillas: Capa, bordes: Vec<Borde>, luces: Vec<Casilla>, cambio: CambioEstilo },
-    /// Borra lo seleccionado: el suelo (con sus muros automáticos, que salen con `muro`), las casillas oscuras, los muros y las luces.
-    Borrar { casillas: Capa, #[serde(default)] oscuras: Capa, bordes: Vec<Borde>, luces: Vec<Casilla>, muro: EstiloMuro },
+    /// Borra lo seleccionado: el suelo (con sus muros automáticos, que salen con `muro`), las casillas oscuras, los muros, las luces y
+    /// los decorados (por id).
+    Borrar { casillas: Capa, #[serde(default)] oscuras: Capa, bordes: Vec<Borde>, luces: Vec<Casilla>, muro: EstiloMuro, #[serde(default)] decorados: Vec<u32> },
     /// Mueve lo seleccionado `dx`, `dy` casillas (con su color, grosor, radio…). Los muros automáticos del suelo se recalculan
     /// (con `muro`); si algo cayera fuera del mapa es un error.
-    Mover { casillas: Capa, oscuras: Capa, bordes: Vec<Borde>, luces: Vec<Casilla>, dx: i32, dy: i32, muro: EstiloMuro },
+    Mover { casillas: Capa, oscuras: Capa, bordes: Vec<Borde>, luces: Vec<Casilla>, dx: i32, dy: i32, muro: EstiloMuro, #[serde(default)] decorados: Vec<u32> },
+    /// Pone decorados o cambia los que ya hay (por id; `id: 0` = uno nuevo, Rust le da el suyo).
+    Decorados { poner: Vec<Decorado> },
+    /// Quita esos decorados.
+    QuitarDecorados { ids: Vec<u32> },
     /// Lo que no es mazmorra se ve negro (o vuelve a verse).
     OcultarFuera(bool),
     /// Los jugadores olvidan lo explorado (vuelven a ver solo la zona inicial y lo que ven ahora).
@@ -303,11 +417,26 @@ pub struct CambiosMazmorra {
     pub luces_poner: Vec<Luz>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub luces_quitar: Vec<Casilla>,
+    /// Decorados nuevos o que cambian (sustituyen al del mismo id).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub decorados_poner: Vec<Decorado>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub decorados_quitar: Vec<u32>,
 }
 
 impl CambiosMazmorra {
     pub fn vacio(&self) -> bool {
         *self == CambiosMazmorra::default()
+    }
+
+    /// Solo toca decorados (y quizá lo explorado): no cambia lo que ve nadie.
+    pub fn solo_decorados(&self) -> bool {
+        CambiosMazmorra { decorados_poner: vec![], decorados_quitar: vec![], explorado_poner: vec![], ..self.clone() }.vacio()
+    }
+
+    /// ¿Pone o quita algún decorado?
+    pub fn toca_decorados(&self) -> bool {
+        !self.decorados_poner.is_empty() || !self.decorados_quitar.is_empty()
     }
 }
 
@@ -337,6 +466,12 @@ pub fn aplicar(mapa: &mut Mapa, c: &CambiosMazmorra) {
         m.luces.retain(|l| !fuera.contains(&(l.x, l.y)));
         m.luces.extend(c.luces_poner.iter().copied());
         m.luces.sort_by_key(|l| (l.y, l.x));
+    }
+    if c.toca_decorados() {
+        let fuera: HashSet<u32> = c.decorados_quitar.iter().copied().chain(c.decorados_poner.iter().map(|d| d.id)).collect();
+        m.decorados.retain(|d| !fuera.contains(&d.id));
+        m.decorados.extend(c.decorados_poner.iter().cloned());
+        ordenar_decorados(&mut m.decorados);
     }
     mapa.mazmorra = (!m.vacia()).then_some(m);
 }
@@ -381,7 +516,24 @@ pub fn inverso(mapa: &Mapa, c: &CambiosMazmorra) -> CambiosMazmorra {
             None => i.luces_quitar.push(Casilla { x, y }),
         }
     }
+    let ids: BTreeSet<u32> = c.decorados_quitar.iter().copied().chain(c.decorados_poner.iter().map(|d| d.id)).collect();
+    for id in ids {
+        match antes.decorados.iter().find(|d| d.id == id) {
+            Some(d) => i.decorados_poner.push(d.clone()),
+            None => i.decorados_quitar.push(id),
+        }
+    }
     i
+}
+
+/// Orden de dibujo de los decorados: `(orden, id)`.
+pub fn ordenar_decorados(v: &mut [Decorado]) {
+    v.sort_by_key(|d| (d.orden, d.id));
+}
+
+/// Las rutas de las imágenes de los decorados de un mapa.
+pub fn rutas_de_decorados(mapa: &Mapa) -> impl Iterator<Item = &str> {
+    mapa.mazmorra.iter().flat_map(|m| m.decorados.iter().map(|d| d.ruta.as_str()))
 }
 
 /// Abre o cierra las puertas de esos bordes (`PuertaAlternada`).
@@ -732,7 +884,7 @@ pub fn resolver(mapa: &Mapa, edicion: &EdicionMazmorra) -> Result<CambiosMazmorr
                 c.luces_poner = m.luces.iter().filter(|l| unicas.contains(&(l.x, l.y)) && l.radio != radio).map(|l| Luz { radio, ..*l }).collect();
             }
         }
-        EdicionMazmorra::Borrar { casillas, oscuras, bordes, luces, muro } => {
+        EdicionMazmorra::Borrar { casillas, oscuras, bordes, luces, muro, decorados } => {
             validar_casillas(r, casillas)?;
             validar_casillas(r, oscuras)?;
             validar_bordes(r, bordes)?;
@@ -748,15 +900,49 @@ pub fn resolver(mapa: &Mapa, edicion: &EdicionMazmorra) -> Result<CambiosMazmorr
             c.muros_quitar = quitar.into_iter().collect();
             let unicas: BTreeSet<(u16, u16)> = luces.iter().map(|c| (c.x, c.y)).collect();
             c.luces_quitar = m.luces.iter().filter(|l| unicas.contains(&(l.x, l.y))).map(|l| Casilla { x: l.x, y: l.y }).collect();
+            c.decorados_quitar = decorados_existentes(&m, decorados)?;
         }
-        EdicionMazmorra::Mover { casillas, oscuras, bordes, luces, dx, dy, muro } => {
+        EdicionMazmorra::Mover { casillas, oscuras, bordes, luces, dx, dy, muro, decorados } => {
             validar_casillas(r, casillas)?;
             validar_casillas(r, oscuras)?;
             validar_bordes(r, bordes)?;
             validar_puntos(r, luces)?;
             validar_estilo_muro(muro)?;
+            let ids = decorados_existentes(&m, decorados)?;
             c = resolver_mover(mapa, r, casillas, oscuras, bordes, luces, (*dx, *dy), muro)?;
+            if *dx != 0 || *dy != 0 {
+                for id in ids {
+                    let Some(d) = m.decorados.iter().find(|d| d.id == id) else { continue };
+                    let movido = Decorado { x: d.x + *dx as f32, y: d.y + *dy as f32, ..d.clone() };
+                    let movido = decorado_limpio(r, &movido).map_err(|_| "Eso se saldría del mapa".to_string())?;
+                    c.decorados_poner.push(movido);
+                }
+            }
         }
+        EdicionMazmorra::Decorados { poner } => {
+            if poner.len() > MAX_DECORADOS {
+                return Err(format!("Un mapa puede tener como mucho {MAX_DECORADOS} decorados"));
+            }
+            let hay: HashMap<u32, &Decorado> = m.decorados.iter().map(|d| (d.id, d)).collect();
+            let mut siguiente = m.decorados.iter().map(|d| d.id).max().unwrap_or(0);
+            let mut vistos = HashSet::new();
+            for d in poner {
+                let mut d = decorado_limpio(r, d)?;
+                if d.id == 0 {
+                    siguiente = siguiente.checked_add(1).ok_or("Demasiados decorados")?;
+                    d.id = siguiente;
+                } else if !hay.contains_key(&d.id) {
+                    return Err("Ese decorado ya no existe".into());
+                }
+                if !vistos.insert(d.id) {
+                    return Err("Un decorado repetido en la misma edición".into());
+                }
+                if hay.get(&d.id).is_none_or(|v| **v != d) {
+                    c.decorados_poner.push(d);
+                }
+            }
+        }
+        EdicionMazmorra::QuitarDecorados { ids } => c.decorados_quitar = decorados_existentes(&m, ids)?,
         EdicionMazmorra::OcultarFuera(ocultar) => {
             if *ocultar != m.ocultar_fuera {
                 c.ocultar_fuera = Some(*ocultar);
@@ -775,8 +961,20 @@ pub fn resolver(mapa: &Mapa, edicion: &EdicionMazmorra) -> Result<CambiosMazmorr
         if m.luces.len() > MAX_LUCES {
             return Err(format!("Una mazmorra puede tener como mucho {MAX_LUCES} luces"));
         }
+        if m.decorados.len() > MAX_DECORADOS {
+            return Err(format!("Un mapa puede tener como mucho {MAX_DECORADOS} decorados"));
+        }
     }
     Ok(c)
+}
+
+/// Los ids de esa lista que existen en la mazmorra (sin repetir); los que no, se ignoran.
+fn decorados_existentes(m: &Mazmorra, ids: &[u32]) -> Result<Vec<u32>, String> {
+    if ids.len() > MAX_DECORADOS * 2 {
+        return Err("Demasiados decorados en una sola edición".into());
+    }
+    let pedidos: HashSet<u32> = ids.iter().copied().collect();
+    Ok(m.decorados.iter().filter(|d| pedidos.contains(&d.id)).map(|d| d.id).collect())
 }
 
 /// Una mazmorra que llega de FUERA (la de un mapa exportado, ver `mapa_exportado.rs`): entrada NO fiable. La comprueba contra la
@@ -842,6 +1040,21 @@ pub fn validar_importada(r: Rejilla, m: &Mazmorra) -> Result<Mazmorra, String> {
         }
     }
 
+    if m.decorados.len() > MAX_DECORADOS {
+        return Err(format!("Un mapa puede tener como mucho {MAX_DECORADOS} decorados"));
+    }
+    let mut decorados: BTreeMap<u32, Decorado> = BTreeMap::new();
+    for d in &m.decorados {
+        if d.id == 0 {
+            return Err("Un decorado no tiene id".into());
+        }
+        if decorados.insert(d.id, decorado_limpio(r, d)?).is_some() {
+            return Err("La mazmorra tiene dos decorados con el mismo id".into());
+        }
+    }
+    let mut decorados: Vec<Decorado> = decorados.into_values().collect();
+    ordenar_decorados(&mut decorados);
+
     Ok(Mazmorra {
         suelo: de_densa(&suelo),
         oscuro: de_densa(&oscuro),
@@ -849,12 +1062,13 @@ pub fn validar_importada(r: Rejilla, m: &Mazmorra) -> Result<Mazmorra, String> {
         explorado: de_densa(&explorado),
         muros: muros.into_values().collect(),
         luces: luces.into_values().collect(),
+        decorados,
         ocultar_fuera: m.ocultar_fuera,
         ..Mazmorra::default()
     })
 }
 
-/// Lo que hay que cambiar para pasar de `antes` a `despues` (capas, muros y luces; no `ocultar_fuera`).
+/// Lo que hay que cambiar para pasar de `antes` a `despues` (capas, muros, luces y decorados; no `ocultar_fuera`).
 pub(crate) fn diferencia(antes: &Mazmorra, despues: &Mazmorra) -> CambiosMazmorra {
     let mut c = CambiosMazmorra::default();
     let capa = |a: &[Tramo], d: &[Tramo]| -> (Capa, Capa) {
@@ -875,6 +1089,10 @@ pub(crate) fn diferencia(antes: &Mazmorra, despues: &Mazmorra) -> CambiosMazmorr
     let nuevas: HashSet<(u16, u16)> = despues.luces.iter().map(|l| (l.x, l.y)).collect();
     c.luces_poner = despues.luces.iter().filter(|l| viejas.get(&(l.x, l.y)) != Some(l)).copied().collect();
     c.luces_quitar = antes.luces.iter().filter(|l| !nuevas.contains(&(l.x, l.y))).map(|l| Casilla { x: l.x, y: l.y }).collect();
+    let viejos: HashMap<u32, &Decorado> = antes.decorados.iter().map(|d| (d.id, d)).collect();
+    let nuevos: HashSet<u32> = despues.decorados.iter().map(|d| d.id).collect();
+    c.decorados_poner = despues.decorados.iter().filter(|d| viejos.get(&d.id) != Some(d)).cloned().collect();
+    c.decorados_quitar = antes.decorados.iter().filter(|d| !nuevos.contains(&d.id)).map(|d| d.id).collect();
     c
 }
 
@@ -1168,7 +1386,7 @@ mod tests {
         assert_eq!((w.color, w.grosor, w.automatico), ([255, 0, 0, 255], 5, true));
         assert_eq!(maz.luces[0].radio, 9);
 
-        editar(&mut m, EdicionMazmorra::Borrar { casillas: rect(0, 0, 0, 0), oscuras: vec![], bordes: vec![Borde { x: 1, y: 0, vertical: true }], luces: vec![Casilla { x: 0, y: 0 }], muro: MURO });
+        editar(&mut m, EdicionMazmorra::Borrar { casillas: rect(0, 0, 0, 0), oscuras: vec![], bordes: vec![Borde { x: 1, y: 0, vertical: true }], luces: vec![Casilla { x: 0, y: 0 }], muro: MURO, decorados: vec![] });
         let maz = m.mazmorra.clone().unwrap();
         assert_eq!(contar(&maz.suelo), 1);
         assert!(maz.luces.is_empty());
@@ -1194,6 +1412,7 @@ mod tests {
                 dx: 3,
                 dy: 2,
                 muro: MURO,
+                decorados: vec![],
             },
         );
         let maz = m.mazmorra.clone().unwrap();
@@ -1206,14 +1425,14 @@ mod tests {
         assert!(muro_en(&m, Borde { x: 0, y: 0, vertical: false }).is_none());
         assert!(muro_en(&m, Borde { x: 3, y: 2, vertical: false }).is_some_and(|w| w.automatico));
         // Se sale del mapa: error
-        assert!(resolver(&m, &EdicionMazmorra::Mover { casillas: rect(3, 2, 4, 2), oscuras: vec![], bordes: vec![], luces: vec![], dx: 20, dy: 0, muro: MURO }).is_err());
+        assert!(resolver(&m, &EdicionMazmorra::Mover { casillas: rect(3, 2, 4, 2), oscuras: vec![], bordes: vec![], luces: vec![], dx: 20, dy: 0, muro: MURO, decorados: vec![] }).is_err());
     }
 
     #[test]
     fn borrar_tambien_quita_las_casillas_oscuras_elegidas() {
         let mut m = mapa();
         editar(&mut m, EdicionMazmorra::Oscuridad { casillas: rect(0, 0, 2, 0), oscuro: true });
-        editar(&mut m, EdicionMazmorra::Borrar { casillas: vec![], oscuras: rect(1, 0, 1, 0), bordes: vec![], luces: vec![], muro: MURO });
+        editar(&mut m, EdicionMazmorra::Borrar { casillas: vec![], oscuras: rect(1, 0, 1, 0), bordes: vec![], luces: vec![], muro: MURO, decorados: vec![] });
         assert_eq!(casillas_de(&m.mazmorra.as_ref().unwrap().oscuro).collect::<Vec<_>>(), vec![(0, 0), (2, 0)]);
     }
 
@@ -1302,5 +1521,101 @@ mod tests {
             aplicar(&mut vuelta, &inv);
             assert_eq!(vuelta.mazmorra, antes.mazmorra, "{e:?}");
         }
+    }
+
+    fn decorado(id: u32, x: f32, y: f32) -> Decorado {
+        Decorado { id, ruta: "imagenes/abc.webp".into(), x, y, ancho: 2.0, alto: 1.0, rotacion: 0.0, opacidad: 255, orden: 0 }
+    }
+
+    fn decorados(m: &Mapa) -> Vec<Decorado> {
+        m.mazmorra.as_ref().map(|m| m.decorados.clone()).unwrap_or_default()
+    }
+
+    #[test]
+    fn los_decorados_nuevos_reciben_id_y_se_cambian_por_id() {
+        let mut m = mapa();
+        editar(&mut m, EdicionMazmorra::Decorados { poner: vec![decorado(0, 2.5, 3.25), decorado(0, 4.0, 4.0)] });
+        let ds = decorados(&m);
+        assert_eq!(ds.iter().map(|d| d.id).collect::<Vec<_>>(), vec![1, 2]);
+        assert!(m.mazmorra.is_some(), "una mazmorra con solo decorados no está vacía");
+        // Cambiar uno: girar (se normaliza a [0, 360)) y subirlo
+        let c = editar(&mut m, EdicionMazmorra::Decorados { poner: vec![Decorado { rotacion: -90.0, orden: 5, ..ds[0].clone() }] });
+        assert_eq!(c.decorados_poner.len(), 1);
+        let ds = decorados(&m);
+        assert_eq!(ds.last().map(|d| (d.id, d.rotacion)), Some((1, 270.0)), "el de orden mayor va el último");
+        // Sin cambio, sin delta
+        assert!(resolver(&m, &EdicionMazmorra::Decorados { poner: vec![ds[0].clone()] }).unwrap().vacio());
+        // Un id que no existe no se inventa
+        assert!(resolver(&m, &EdicionMazmorra::Decorados { poner: vec![decorado(99, 1.0, 1.0)] }).is_err());
+        // Quitar
+        editar(&mut m, EdicionMazmorra::QuitarDecorados { ids: vec![1, 2, 77] });
+        assert!(m.mazmorra.is_none());
+    }
+
+    #[test]
+    fn un_decorado_invalido_se_rechaza() {
+        let m = mapa();
+        let malos = [
+            Decorado { x: 10.5, ..decorado(0, 0.0, 0.0) },
+            Decorado { ancho: 0.0, ..decorado(0, 1.0, 1.0) },
+            Decorado { alto: 500.0, ..decorado(0, 1.0, 1.0) },
+            Decorado { x: f32::NAN, ..decorado(0, 1.0, 1.0) },
+            Decorado { ruta: "../partida.json".into(), ..decorado(0, 1.0, 1.0) },
+            Decorado { ruta: "imagenes/../x.webp".into(), ..decorado(0, 1.0, 1.0) },
+            Decorado { ruta: "C:/x.webp".into(), ..decorado(0, 1.0, 1.0) },
+        ];
+        for d in malos {
+            assert!(resolver(&m, &EdicionMazmorra::Decorados { poner: vec![d.clone()] }).is_err(), "{d:?}");
+        }
+        assert!(ruta_decorado_valida("imagenes/0a1b.anim.webp"));
+    }
+
+    #[test]
+    fn los_decorados_se_mueven_y_se_borran_con_la_seleccion_y_se_deshacen() {
+        let mut m = mapa();
+        editar(&mut m, EdicionMazmorra::Decorados { poner: vec![decorado(0, 1.5, 1.5), decorado(0, 8.0, 7.0)] });
+        let antes = m.clone();
+        let mover = EdicionMazmorra::Mover { casillas: vec![], oscuras: vec![], bordes: vec![], luces: vec![], dx: 2, dy: 1, muro: MURO, decorados: vec![1] };
+        let c = resolver(&m, &mover).unwrap();
+        let inv = inverso(&m, &c);
+        aplicar(&mut m, &c);
+        assert_eq!(decorados(&m).iter().find(|d| d.id == 1).map(|d| (d.x, d.y)), Some((3.5, 2.5)));
+        let mut vuelta = m.clone();
+        aplicar(&mut vuelta, &inv);
+        assert_eq!(vuelta.mazmorra, antes.mazmorra);
+        // Sacarlo del mapa es un error
+        let fuera = EdicionMazmorra::Mover { casillas: vec![], oscuras: vec![], bordes: vec![], luces: vec![], dx: 5, dy: 0, muro: MURO, decorados: vec![2] };
+        assert!(resolver(&m, &fuera).is_err());
+        editar(&mut m, EdicionMazmorra::Borrar { casillas: vec![], oscuras: vec![], bordes: vec![], luces: vec![], muro: MURO, decorados: vec![2] });
+        assert_eq!(decorados(&m).iter().map(|d| d.id).collect::<Vec<_>>(), vec![1]);
+        // diferencia ida y vuelta
+        let c = diferencia(&antes.mazmorra.clone().unwrap(), &m.mazmorra.clone().unwrap());
+        let mut otra = antes.clone();
+        aplicar(&mut otra, &c);
+        assert_eq!(otra.mazmorra, m.mazmorra);
+    }
+
+    #[test]
+    fn la_caja_de_un_decorado_girado_toca_sus_casillas() {
+        let r = Rejilla::de(&mapa());
+        let d = Decorado { ancho: 4.0, alto: 2.0, ..decorado(1, 5.0, 4.0) };
+        let tocadas: Vec<_> = d.casillas(r).collect();
+        assert_eq!(tocadas.len(), 8);
+        let girado = Decorado { rotacion: 90.0, ..d };
+        let mut tocadas: Vec<_> = girado.casillas(r).map(|(x, y)| (y, x)).collect();
+        tocadas.sort();
+        assert_eq!(tocadas, vec![(2, 4), (2, 5), (3, 4), (3, 5), (4, 4), (4, 5), (5, 4), (5, 5)]);
+    }
+
+    #[test]
+    fn los_decorados_importados_se_validan() {
+        let r = Rejilla::de(&mapa());
+        let ok = Mazmorra { decorados: vec![decorado(3, 1.0, 1.0), Decorado { orden: -1, ..decorado(7, 2.0, 2.0) }], ..Default::default() };
+        let limpia = validar_importada(r, &ok).unwrap();
+        assert_eq!(limpia.decorados.iter().map(|d| d.id).collect::<Vec<_>>(), vec![7, 3]);
+        let repetido = Mazmorra { decorados: vec![decorado(3, 1.0, 1.0), decorado(3, 2.0, 2.0)], ..Default::default() };
+        assert!(validar_importada(r, &repetido).is_err());
+        let sin_id = Mazmorra { decorados: vec![decorado(0, 1.0, 1.0)], ..Default::default() };
+        assert!(validar_importada(r, &sin_id).is_err());
     }
 }

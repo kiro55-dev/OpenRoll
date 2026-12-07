@@ -11,6 +11,7 @@
 //    `mazmorra::validar_importada` contra la rejilla del mapa de destino.
 //  * El fondo que se GUARDA en `imagenes/` nunca lleva este bloque (`imagenes::importar` lo quita): esa imagen viaja entera a los
 //    jugadores, que si no podrían leer las salas que aún no han descubierto.
+use std::collections::{BTreeSet, HashMap};
 use std::io::{Read, Write};
 use std::path::Path;
 
@@ -32,8 +33,26 @@ pub const FORMATO: &str = "openroll-mapa";
 /// Versión del contenido. Un archivo de una versión MAYOR no se lee (traería cosas que esta versión perdería).
 pub const VERSION: u32 = 1;
 /// Topes de lo que se lee de un archivo de fuera.
-const MAX_CHUNK_XMP: usize = 8 * 1024 * 1024;
-const MAX_JSON: u64 = 16 * 1024 * 1024;
+/// (El bloque lleva también las imágenes de los decorados, en base64: ver `MAX_BYTES_IMAGENES`.)
+const MAX_CHUNK_XMP: usize = 64 * 1024 * 1024;
+const MAX_JSON: u64 = 64 * 1024 * 1024;
+/// Lo que pueden pesar como mucho, juntas, las imágenes de los decorados de un mapa exportado.
+pub const MAX_BYTES_IMAGENES: usize = 32 * 1024 * 1024;
+/// Imágenes de decorados como mucho en un mapa exportado.
+const MAX_IMAGENES: usize = 500;
+
+/// El nombre en el banco de decoraciones de cada imagen (`ruta → nombre`), para que al importar el mapa entren con él.
+pub type NombresDecoraciones = HashMap<String, String>;
+
+/// Una imagen de los decorados del mapa, entera (en base64; un WebP animado lo es con toda su animación).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct ImagenExportada {
+    /// La ruta que tenía en la partida de origen: los decorados la nombran así.
+    pub ruta: String,
+    #[serde(default)]
+    pub nombre: String,
+    pub datos: String,
+}
 /// Largo máximo del nombre del mapa que se importa.
 const MAX_NOMBRE: usize = 100;
 
@@ -60,6 +79,9 @@ pub struct MapaExportado {
     /// `None` si el mapa exportado no tenía mazmorra.
     #[serde(default)]
     pub mazmorra: Option<Mazmorra>,
+    /// Las imágenes de sus decorados (una vez cada una).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub imagenes: Vec<ImagenExportada>,
 }
 
 impl MapaExportado {
@@ -86,6 +108,7 @@ impl MapaExportado {
             grosor: mapa.grosor,
             color_opacidad: mapa.color_opacidad.clone(),
             mazmorra,
+            imagenes: vec![],
         }
     }
 
@@ -299,7 +322,7 @@ const LADO_NEGRO_DEFECTO: u16 = 1000;
 
 /// El `.webp` exportado de un mapa: su fondo (o una imagen negra del tamaño del mapa si no tiene) con el mapa en el bloque XMP.
 /// Un fondo que ya es WebP (también animado) va tal cual; otro formato se pasa a WebP al MISMO tamaño (las casillas no cambian).
-pub fn exportar(dir_datos: &Path, mapa: &Mapa) -> Result<Vec<u8>, String> {
+pub fn exportar(dir_datos: &Path, mapa: &Mapa, nombres: &NombresDecoraciones) -> Result<Vec<u8>, String> {
     let fondo = match mapa.url_imagen_fondo.as_deref().filter(|u| !u.trim().is_empty()) {
         Some(url) => {
             let archivo = archivos::ruta_segura(dir_datos, url, &["imagenes"])?;
@@ -320,8 +343,52 @@ pub fn exportar(dir_datos: &Path, mapa: &Mapa) -> Result<Vec<u8>, String> {
     };
     let (ancho, alto) = imagenes::dimensiones_de_bytes(&fondo).ok_or("La imagen del mapa está dañada")?;
     let lado = |v: u32| v.clamp(1, u32::from(u16::MAX)) as u16;
-    let datos = MapaExportado::de_mapa(mapa, lado(ancho), lado(alto));
+    let mut datos = MapaExportado::de_mapa(mapa, lado(ancho), lado(alto));
+    datos.imagenes = imagenes_de_decorados(dir_datos, mapa, nombres)?;
     poner_xmp(&fondo, &codificar(&datos))
+}
+
+/// Las imágenes de los decorados del mapa, enteras y en base64 (cada una una vez). Una que ya no está en disco se omite (su decorado
+/// no entrará al importar).
+fn imagenes_de_decorados(dir_datos: &Path, mapa: &Mapa, nombres: &NombresDecoraciones) -> Result<Vec<ImagenExportada>, String> {
+    let rutas: BTreeSet<&str> = crate::tablero_general::mazmorra::rutas_de_decorados(mapa).collect();
+    let mut total = 0usize;
+    let mut v = Vec::new();
+    for ruta in rutas {
+        let Ok(archivo) = archivos::ruta_segura(dir_datos, ruta, &["imagenes"]) else { continue };
+        let Ok(bytes) = std::fs::read(&archivo) else { continue };
+        total = total.saturating_add(bytes.len());
+        if total > MAX_BYTES_IMAGENES {
+            return Err(format!("Las imágenes de los decorados del mapa pasan de {} MB", MAX_BYTES_IMAGENES / (1024 * 1024)));
+        }
+        v.push(ImagenExportada { ruta: ruta.to_string(), nombre: nombres.get(ruta).cloned().unwrap_or_default(), datos: STANDARD.encode(&bytes) });
+    }
+    Ok(v)
+}
+
+/// Guarda en `imagenes/` las imágenes que trae un mapa exportado (entrada NO fiable: cada una se comprueba como una subida) y
+/// devuelve, por ruta de origen, la imagen guardada y su nombre. Las que no valen se omiten (sus decorados no entran).
+/// Disco, sin el candado del estado.
+pub fn guardar_imagenes(dir_datos: &Path, datos: &MapaExportado) -> HashMap<String, (imagenes::ImagenDecorado, String)> {
+    let mut hechas = HashMap::new();
+    let mut total = 0usize;
+    for img in datos.imagenes.iter().take(MAX_IMAGENES) {
+        if hechas.contains_key(&img.ruta) {
+            continue;
+        }
+        let Ok(bytes) = STANDARD.decode(img.datos.as_bytes()) else { continue };
+        total = total.saturating_add(bytes.len());
+        if total > MAX_BYTES_IMAGENES {
+            break;
+        }
+        match imagenes::importar_decorado_bytes(dir_datos, &bytes) {
+            Ok(guardada) => {
+                hechas.insert(img.ruta.clone(), (guardada, limpiar_nombre(&img.nombre).unwrap_or_default()));
+            }
+            Err(e) => eprintln!("[mapa_exportado] imagen de decorado descartada: {e}"),
+        }
+    }
+    hechas
 }
 
 #[cfg(test)]
@@ -442,7 +509,7 @@ mod tests {
     #[test]
     fn exportar_un_mapa_sin_imagen_da_un_webp_negro_de_su_tamano_y_con_imagen_usa_la_suya() {
         let dir = dir_temporal("mapa_exp_exportar");
-        let sin = exportar(&dir, &mapa(None, 200, 100)).unwrap();
+        let sin = exportar(&dir, &mapa(None, 200, 100), &Default::default()).unwrap();
         assert_eq!(imagenes::dimensiones_de_bytes(&sin), Some((200, 100)));
         let pixel = image::load_from_memory(&sin).unwrap().to_rgba8().get_pixel(50, 50).0;
         assert!(pixel[0] < 10 && pixel[1] < 10 && pixel[2] < 10);
@@ -454,11 +521,11 @@ mod tests {
         // Con un fondo PNG (mapas viejos) se pasa a WebP al mismo tamaño
         std::fs::create_dir_all(dir.join("imagenes")).unwrap();
         image::DynamicImage::ImageRgba8(rgba(64, 32)).save(dir.join("imagenes/viejo.png")).unwrap();
-        let con = exportar(&dir, &mapa(Some("imagenes/viejo.png".into()), 64, 32)).unwrap();
+        let con = exportar(&dir, &mapa(Some("imagenes/viejo.png".into()), 64, 32), &Default::default()).unwrap();
         assert_eq!(imagenes::dimensiones_de_bytes(&con), Some((64, 32)));
         assert!(leer(&con).unwrap().is_ok());
         // Una ruta que se sale de la carpeta no se lee
-        assert!(exportar(&dir, &mapa(Some("../fuera.webp".into()), 64, 32)).is_err());
+        assert!(exportar(&dir, &mapa(Some("../fuera.webp".into()), 64, 32), &Default::default()).is_err());
     }
 
     #[test]

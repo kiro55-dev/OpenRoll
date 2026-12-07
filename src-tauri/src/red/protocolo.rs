@@ -45,7 +45,8 @@ use crate::tablero_general::tablero::AvisoTablero;
 ///     ajenas que no tienen a la vista no llegan, y la acción `alternar_puerta`.
 /// 21: la luz que emite una ficha (`Instancia.luz`, solo la ven el host y los dueños) y la acción `poner_luz`.
 /// 22: el candado de las puertas (`Muro.candado`, dentro de la mazmorra que ven los jugadores); con candado un jugador no abre la puerta.
-pub const VERSION_PROTOCOLO: u32 = 22;
+/// 23: los decorados del mapa (`Mazmorra.decorados`, solo los de lo descubierto; sus imágenes se piden por la conexión).
+pub const VERSION_PROTOCOLO: u32 = 23;
 
 /// Primer byte de un trozo binario: de una imagen que baja (host → jugador) o que sube (jugador → host).
 pub const TROZO_BAJADA: u8 = 1;

@@ -24,7 +24,9 @@
   import { modoCreador } from '$lib/modoCreador.svelte';
   import { haySeleccion, puertaEn, tieneCandado } from '$lib/mazmorra';
   import { zonaSoltar, esImagenArrastrada } from '$lib/arrastreSO';
-  import { dibujarMazmorra } from '$lib/dibujoMazmorra';
+  import { dibujarMazmorra, dibujarSuelo } from '$lib/dibujoMazmorra';
+  import { decoraciones } from '$lib/decoraciones.svelte';
+  import { decoradoEnPx, ordenDeDibujo } from '$lib/mazmorra';
   import { vistaJugador, comoJugador } from '$lib/vistaJugador.svelte';
   import { dibujarZona } from '$lib/fichasTablero';
   import { extremosArea } from '$lib/tablero';
@@ -51,6 +53,8 @@
   let contenedor;
   /** @type {HTMLCanvasElement} */
   let canvasMazmorra;
+  /** @type {HTMLCanvasElement} */
+  let canvasSuelo;
   /** @type {HTMLCanvasElement} */
   let canvasRejilla;
   /** @type {HTMLCanvasElement} */
@@ -350,7 +354,7 @@
       return;
     }
     if (modoCreador.pintando) {
-      modoCreador.mover(puntoDelMapa(e), casillas);
+      modoCreador.mover(puntoDelMapa(e), casillas, e.shiftKey);
       return;
     }
     if (recuadro) {
@@ -396,7 +400,7 @@
   /** @param {PointerEvent} e */
   function alSoltar(e) {
     if (modoCreador.pintando && (e.button === 0 || e.button === 2)) {
-      void modoCreador.soltar(puntoDelMapa(e), casillas);
+      void modoCreador.soltar(puntoDelMapa(e), casillas, e.shiftKey);
       if (contenedor?.hasPointerCapture?.(e.pointerId)) contenedor.releasePointerCapture(e.pointerId);
       return;
     }
@@ -741,24 +745,45 @@
     vistaJugador.activa ? mapaDeJugadores?.mazmorra : modoCreador.activo && !esJugador ? (modoCreador.vistaPrevia ?? mapa?.mazmorra) : mapa?.mazmorra
   );
   $effect(() => {
-    void [mazmorraVista, modoCreador.activo, modoCreador.version, modoCreador.seleccion, cam, ancho, alto, dpr, casillas];
+    void [mazmorraVista, modoCreador.activo, modoCreador.version, modoCreador.seleccion, modoCreador.herramienta, cam, ancho, alto, dpr, casillas];
     void Object.values(modoCreador.ver);
     mazmorraPendiente = true;
     programar();
   });
 
   function pintarMazmorra() {
+    const creador = modoCreador.activo && !esJugador && !vistaJugador.activa;
+    // El suelo, en su canvas, debajo de los decorados
+    const suelo = prepararCanvas(canvasSuelo, ancho, alto, dpr);
+    suelo.setTransform(dpr, 0, 0, dpr, 0, 0);
+    dibujarSuelo(suelo, cam, casillas, mazmorraVista, { creador, ver: modoCreador.ver });
+    // Lo demás, encima de los decorados
     const ctx = prepararCanvas(canvasMazmorra, ancho, alto, dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0); // en px de pantalla
-    const creador = modoCreador.activo && !esJugador && !vistaJugador.activa;
     dibujarMazmorra(ctx, cam, casillas, mazmorraVista, {
       creador,
       jugador: comoJugador(),
       ver: modoCreador.ver,
       seleccion: creador ? modoCreador.seleccion : null,
-      trazo: creador ? modoCreador.vistaTrazo(casillas) : null
+      trazo: creador ? modoCreador.vistaTrazo(casillas) : null,
+      asasDecorado: creador && modoCreador.marcasDecorados.asas ? { separacion: modoCreador.separacionAsa } : null
     });
   }
+
+  // Los decorados de la mazmorra: un <img> por decorado (el navegador anima los animados), en px del mapa, entre el suelo y lo demás.
+  // Se esconden en el modo creador si se quita la capa «Decorados».
+  const decoradosDibujados = $derived.by(() => {
+    const creador = modoCreador.activo && !esJugador && !vistaJugador.activa;
+    if (creador && !modoCreador.ver.decorados) return [];
+    return ordenDeDibujo(mazmorraVista?.decorados ?? []).map((d) => {
+      const { cx, cy, w, h, rot } = decoradoEnPx(d, casillas);
+      return { id: d.id, src: urlDeImagen(d.ruta), x: cx - w / 2, y: cy - h / 2, w, h, rot, opacidad: d.opacidad / 255 };
+    });
+  });
+  // Las asas de los decorados miden lo mismo en pantalla a cualquier zoom
+  $effect(() => {
+    modoCreador.zoom = cam.zoom;
+  });
 
   // Lo seleccionado o a medio pintar en el modo creador es del mapa abierto: al cambiar de mapa se suelta. Depende solo del
   // NÚMERO del mapa (un $derived de un número solo avisa si cambia): cada edición de la mazmorra trae un objeto `mapa` nuevo y
@@ -1114,12 +1139,23 @@
       return fichaEnPunto(fichas, casillas, p.x, p.y)?.base.id ?? null;
     });
 
+    // Dónde cae una decoración arrastrada desde el banco (ver $lib/modoCreador, `soltarDecoracionEn`)
+    modoCreador.registrarTablero((clientX, clientY) => {
+      if (idMapa() === null) return null;
+      const r = contenedor.getBoundingClientRect();
+      if (clientX < r.left || clientX > r.right || clientY < r.top || clientY > r.bottom) return null;
+      const p = pantallaAMundo(cam, clientX - r.left, clientY - r.top);
+      if (p.x < 0 || p.y < 0 || p.x > casillas.ancho || p.y > casillas.alto) return null;
+      return { p, r: casillas };
+    });
+
     return () => {
       observador.disconnect();
       window.removeEventListener('pointerdown', alPulsarEnLaVentana, true);
       dejarDeEscuchar();
       dejarDeResolver();
       dejarDeResolverJugador();
+      modoCreador.registrarTablero(null);
       cancelAnimationFrame(rafId);
     };
   });
@@ -1138,6 +1174,7 @@
     const t = /** @type {HTMLElement | null} */ (e.target);
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable || t.closest?.('[data-selector-color]'))) return;
     if (e.key === 'Escape' && modoCreador.pintando) modoCreador.cancelar();
+    else if (e.key === 'Escape' && decoraciones.armada) decoraciones.armar(null);
     else if (!haySeleccion(modoCreador.seleccion)) return;
     else if (e.key === 'Delete') void modoCreador.borrarSeleccion();
     else modoCreador.vaciarSeleccion();
@@ -1174,6 +1211,19 @@
       <div class="fondo vacio" style:width="{mapa?.ancho || 1000}px" style:height="{mapa?.alto || 1000}px"></div>
     {/if}
   </div>
+  <canvas bind:this={canvasSuelo}></canvas>
+  <!-- Los decorados de la mazmorra: sobre el suelo y bajo la niebla, lo negro de fuera y los muros -->
+  {#if decoradosDibujados.length}
+    <div class="capa-mundo" style:transform={transformCamara}>
+      {#each decoradosDibujados as d (d.id)}
+        <img
+          class="decorado" alt="" draggable="false" src={d.src}
+          style:left="{d.x}px" style:top="{d.y}px" style:width="{d.w}px" style:height="{d.h}px"
+          style:transform="rotate({d.rot}deg)" style:opacity={d.opacidad}
+        />
+      {/each}
+    </div>
+  {/if}
   <canvas bind:this={canvasMazmorra}></canvas>
   <canvas bind:this={canvasRejilla}></canvas>
   <canvas bind:this={canvasFormas}></canvas>
@@ -1246,6 +1296,7 @@
   }
   .fondo { position: absolute; left: 0; top: 0; max-width: none; display: block; }
   .fondo.vacio { background: #1e1e1e; }
+  .decorado { position: absolute; max-width: none; display: block; transform-origin: 50% 50%; object-fit: fill; }
   /* Dónde caerá la ficha que se arrastra (el borde mide 2 px en pantalla con cualquier zoom) */
   .destino {
     position: absolute; box-sizing: border-box; background: rgba(250, 204, 21, 0.18);

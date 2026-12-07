@@ -16,6 +16,7 @@ use std::path::Path;
 use crate::tablero_general::archivos;
 use crate::tablero_general::cambios_entidad::CambioEntidad;
 use crate::tablero_general::estado::{DeltaPartida, EstadoPartida};
+use crate::tablero_general::mazmorra;
 use crate::tablero_general::miniaturas;
 use crate::tablero_general::modelos::Entidad;
 use crate::tablero_general::papelera::{self, Borrado};
@@ -41,7 +42,10 @@ pub fn referencias(estado: &EstadoPartida) -> Referencias {
         if let Some(u) = m.url_imagen_fondo.as_deref().filter(|u| es_ruta_de(u, "imagenes")) {
             r.imagenes.insert(u.to_string());
         }
+        r.imagenes.extend(mazmorra::rutas_de_decorados(m).filter(|u| es_ruta_de(u, "imagenes")).map(str::to_string));
     }
+    // El banco de decoraciones
+    r.imagenes.extend(estado.decoraciones.iter().map(|d| d.ruta.clone()).filter(|u| es_ruta_de(u, "imagenes")));
 
     let mut anota = |e: &Entidad| {
         if let Some(f) = e.foto_url.as_deref().filter(|f| es_ruta_de(f, "imagenes")) {
@@ -84,6 +88,7 @@ pub fn referencias(estado: &EstadoPartida) -> Referencias {
         if let Some(u) = m.url_imagen_fondo.as_deref().filter(|u| es_ruta_de(u, "imagenes")) {
             r.imagenes.insert(u.to_string());
         }
+        r.imagenes.extend(mazmorra::rutas_de_decorados(m).filter(|u| es_ruta_de(u, "imagenes")).map(str::to_string));
     }
     r
 }
@@ -224,6 +229,31 @@ mod tests {
         let stem = rel.trim_start_matches("imagenes/").rsplit_once('.').unwrap().0.to_string();
         crear(d, &format!("miniaturas/ficha/{stem}.webp"));
         crear(d, &format!("miniaturas/mapa/{stem}.webp"));
+    }
+
+    #[test]
+    fn las_imagenes_de_decorados_y_del_banco_esperan_a_la_papelera() {
+        use crate::tablero_general::decoraciones::Decoracion;
+        use crate::tablero_general::mazmorra::{CambiosMazmorra, Decorado};
+        let d = dir();
+        crear(&d, "imagenes/dd.webp");
+        crear(&d, "imagenes/bb.webp");
+        let mut est = EstadoPartida::default();
+        est.mapas = vec![mapa(1, 1, None)];
+        let deco = Decorado { id: 1, ruta: "imagenes/dd.webp".into(), x: 1.0, y: 1.0, ancho: 1.0, alto: 1.0, rotacion: 0.0, opacidad: 255, orden: 0 };
+        let poner = CambiosMazmorra { decorados_poner: vec![deco], ..Default::default() };
+        aplicar(&d, &mut est, DeltaPartida::MazmorraCambiada { id_mapa: 1, cambios: poner });
+        aplicar(&d, &mut est, DeltaPartida::DecoracionAnadida(Decoracion { id: 1, nombre: "b".into(), ruta: "imagenes/bb.webp".into(), ancho: 10, alto: 10 }));
+        assert!(referencias(&est).imagenes.contains("imagenes/dd.webp"));
+
+        let quitar = CambiosMazmorra { decorados_quitar: vec![1], ..Default::default() };
+        assert!(aplicar(&d, &mut est, DeltaPartida::MazmorraCambiada { id_mapa: 1, cambios: quitar }).is_empty());
+        assert!(aplicar(&d, &mut est, DeltaPartida::DecoracionBorrada(1)).is_empty());
+        assert!(existe(&d, "imagenes/dd.webp") && existe(&d, "imagenes/bb.webp"), "esperan a la papelera");
+
+        let mut borradas = aplicar(&d, &mut est, DeltaPartida::PapeleraVaciada);
+        borradas.sort();
+        assert_eq!(borradas, vec!["imagenes/bb.webp", "imagenes/dd.webp"]);
     }
 
     #[test]

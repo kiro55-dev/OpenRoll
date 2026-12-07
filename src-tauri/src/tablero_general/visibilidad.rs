@@ -145,7 +145,13 @@ pub fn recurso_visible_para(jugador: IdJugador, est: &EstadoPartida, ruta: &str)
             || (con_adjuntos && e.archivos_adjuntos.iter().flatten().any(|a| a == ruta))
     };
     let compartidos: Vec<u16> = est.mapas.iter().filter(|m| m.compartido).map(|m| m.id).collect();
+    // La imagen de un decorado: solo si el jugador recibe ese decorado (los de lo no descubierto no salen)
+    let de_decorado = || {
+        est.mapas.iter().any(|m| m.compartido && crate::tablero_general::mazmorra::rutas_de_decorados(m).any(|r| r == ruta))
+            && mapas_con_niebla(jugador, est).iter().any(|m| crate::tablero_general::mazmorra::rutas_de_decorados(m).any(|r| r == ruta))
+    };
     est.mapas.iter().any(|m| m.compartido && m.url_imagen_fondo.as_deref() == Some(ruta))
+        || de_decorado()
         || est.banco_entidades.iter().any(|e| es_propietario(jugador, e) && usa(e, true))
         || instancias_a_la_vista(jugador, est, &compartidos)
             .iter()

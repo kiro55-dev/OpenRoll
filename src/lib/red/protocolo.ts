@@ -14,8 +14,9 @@ import type { RestriccionJugadores, AsociacionMacro, DefinicionParametro, Defini
  *  19: imágenes adjuntas a una ficha (la acción `adjuntar_imagen`; las de `archivos/entidad_<id>/` se piden por la conexión).
  *  20: mazmorras para los jugadores (niebla, explorado, `visible`/`niebla` en la mazmorra del mapa) y la acción `alternar_puerta`.
  *  21: la luz que emite una ficha (`Instancia.luz`, solo la ven el host y los dueños) y la acción `poner_luz`.
- *  22: el candado de las puertas (`Muro.candado`, dentro de la mazmorra que ven los jugadores); con candado un jugador no abre la puerta. */
-export const VERSION_PROTOCOLO = 22;
+ *  22: el candado de las puertas (`Muro.candado`, dentro de la mazmorra que ven los jugadores); con candado un jugador no abre la puerta.
+ *  23: los decorados del mapa (`Mazmorra.decorados`, solo los de lo descubierto; sus imágenes se piden por la conexión). */
+export const VERSION_PROTOCOLO = 23;
 
 export interface Jugador {
   id: number;

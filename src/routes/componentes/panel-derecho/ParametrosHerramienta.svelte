@@ -2,13 +2,15 @@
 <!-- En el modo creador ocupa el sitio de «INSTANCIAS» (mientras se dibuja una mazmorra las fichas no importan): los parámetros de la
      herramienta elegida en la barra (color, opacidad, grosor, radio) o, con Selección, el estilo común de lo elegido (como el
      formato de un texto en Word: «varios» si no coincide). Arrastrar un control se ve al momento; al soltarlo se guarda, y la
-     selección se queda para hacer otro cambio. Debajo, los ajustes de la mazmorra del mapa. -->
+     selección se queda para hacer otro cambio. Debajo, los ajustes de la mazmorra del mapa. Con la herramienta Decorado, el tamaño,
+     el giro, la opacidad y el orden de los decorados elegidos y, debajo, el banco de decoraciones. -->
 <script lang="ts">
   import { ayuda } from "$lib/ajustesVista.svelte";
   import { partida } from "$lib/partida.svelte";
   import { HERRAMIENTAS, modoCreador } from "$lib/modoCreador.svelte";
-  import { MAX_GROSOR_MURO, MAX_RADIO_LUZ, haySeleccion } from "$lib/mazmorra";
+  import { MAX_GROSOR_MURO, MAX_LADO_DECORADO, MAX_RADIO_LUZ, MIN_LADO_DECORADO, haySeleccion } from "$lib/mazmorra";
   import IconoHerramienta from "../comunes/IconoHerramienta.svelte";
+  import BancoDecoraciones from "./BancoDecoraciones.svelte";
   import SelectorColor from "../comunes/SelectorColor.svelte";
 
   const herramienta = $derived(HERRAMIENTAS.find((h) => h.id === modoCreador.herramienta) ?? HERRAMIENTAS[0]);
@@ -21,14 +23,72 @@
 
   const valorDe = (e: Event) => (e.currentTarget as HTMLInputElement).value;
   const numeroDe = (e: Event) => Number(valorDe(e));
+  /** Un campo numérico vacío no es 0: no cambia nada. */
+  const numeroODe = (e: Event) => (valorDe(e).trim() === "" ? NaN : numeroDe(e));
+  const estiloDecorados = $derived(modoCreador.estiloDecorados);
+  const nDecorados = $derived(seleccion.decorados.size);
 </script>
+
+{#snippet controlesDecorados()}
+  {@const est = estiloDecorados}
+  <div class="apartado-estilo">DECORADOS <span class="cantidad">{nDecorados}</span></div>
+  <div class="fila">
+    <label for="creador-deco-ancho">Ancho</label>
+    <input
+      id="creador-deco-ancho" type="number" min={MIN_LADO_DECORADO} max={MAX_LADO_DECORADO} step="0.1"
+      value={est.ancho ?? ""} placeholder="varios"
+      oninput={(e) => modoCreador.previsualizarDecorado("ancho", numeroODe(e))}
+      onchange={(e) => modoCreador.cambiarDecorado("ancho", numeroODe(e))}
+    />
+    <span class="unidad">casillas</span>
+  </div>
+  <div class="fila">
+    <label for="creador-deco-alto">Alto</label>
+    <input
+      id="creador-deco-alto" type="number" min={MIN_LADO_DECORADO} max={MAX_LADO_DECORADO} step="0.1"
+      value={est.alto ?? ""} placeholder="varios"
+      oninput={(e) => modoCreador.previsualizarDecorado("alto", numeroODe(e))}
+      onchange={(e) => modoCreador.cambiarDecorado("alto", numeroODe(e))}
+    />
+    <span class="unidad">casillas</span>
+  </div>
+  <label class="casilla" title={ayuda("Al cambiar el ancho, el alto lo acompaña (y al revés)")}>
+    <input type="checkbox" bind:checked={modoCreador.proporcionFija} /> Mantener la proporción
+  </label>
+  <div class="fila">
+    <label for="creador-deco-giro">Rotación</label>
+    <input
+      id="creador-deco-giro" type="number" min="0" max="359.9" step="1"
+      value={est.rotacion ?? ""} placeholder="varios"
+      oninput={(e) => modoCreador.previsualizarDecorado("rotacion", numeroODe(e))}
+      onchange={(e) => modoCreador.cambiarDecorado("rotacion", numeroODe(e))}
+    />
+    <span class="unidad">°</span>
+    <button class="mini" title={ayuda("Girar 90° a la izquierda")} onclick={() => modoCreador.girarDecorados(-90)}>⟲</button>
+    <button class="mini" title={ayuda("Girar 90° a la derecha")} onclick={() => modoCreador.girarDecorados(90)}>⟳</button>
+  </div>
+  <div class="fila">
+    <label for="creador-deco-opacidad">Opacidad</label>
+    <input
+      id="creador-deco-opacidad" type="range" min="0" max="1" step="0.05"
+      value={est.opacidad === null ? 1 : est.opacidad / 255}
+      oninput={(e) => modoCreador.previsualizarDecorado("opacidad", numeroDe(e))}
+      onchange={(e) => modoCreador.cambiarDecorado("opacidad", numeroDe(e))}
+    />
+    <span class="porcentaje">{est.opacidad === null ? "varios" : `${Math.round((est.opacidad / 255) * 100)}%`}</span>
+  </div>
+  <div class="fila botones">
+    <button class="olvidar" title={ayuda("Encima de los demás decorados")} onclick={() => modoCreador.ordenarDecorados(true)}>Al frente</button>
+    <button class="olvidar" title={ayuda("Debajo de los demás decorados")} onclick={() => modoCreador.ordenarDecorados(false)}>Al fondo</button>
+  </div>
+{/snippet}
 
 <div class="parametros-herramienta">
   <div class="cabecera">
     <span class="titulo-mini">HERRAMIENTA</span>
   </div>
 
-  <div class="contenido">
+  <div class="contenido" class:compacto={herramienta.id === "decorado"}>
     <div class="nombre">
       <span class="icono"><IconoHerramienta herramienta={herramienta.id} icono={herramienta.icono} tam={20} /></span>
       <span>{herramienta.nombre}</span>
@@ -41,7 +101,9 @@
       {/if}
       <!-- Una sección por cada tipo de cosa elegida: cada una cambia solo lo suyo -->
       {#each modoCreador.secciones as sec (sec.tipo)}
-        {#if sec.tipo !== "oscuridad"}
+        {#if sec.tipo === "decorados"}
+          {@render controlesDecorados()}
+        {:else if sec.tipo !== "oscuridad"}
           {@const tipo = sec.tipo}
           <div class="apartado-estilo">{sec.titulo.toUpperCase()} <span class="cantidad">{sec.cantidad}</span></div>
           {#if sec.ver.color}
@@ -216,11 +278,17 @@
     {/if}
     {/if}
 
-    {#if sinControles && herramienta.id !== "seleccion"}
+    {#if herramienta.id === "decorado"}
+      {#if nDecorados}
+        {@render controlesDecorados()}
+      {:else}
+        <p class="pista">Haz clic en un decorado del mapa para cambiar su tamaño, giro u opacidad.</p>
+      {/if}
+    {:else if sinControles && herramienta.id !== "seleccion"}
       <p class="pista">Esta herramienta no tiene parámetros.</p>
     {/if}
 
-    {#if herramienta.id === "seleccion" && hayElegido}
+    {#if (herramienta.id === "seleccion" && hayElegido) || (herramienta.id === "decorado" && nDecorados)}
       <button class="borrar" title={ayuda("Atajo: Supr")} onclick={() => modoCreador.borrarSeleccion()}>Borrar selección</button>
     {/if}
 
@@ -242,10 +310,19 @@
       >
     </div>
   </div>
+  {#if herramienta.id === "decorado"}
+    <BancoDecoraciones />
+  {/if}
 </div>
 
 <style>
-  .parametros-herramienta { display: flex; flex-direction: column; height: 100%; min-height: 0; color: #d4d4d8; }
+  .parametros-herramienta { display: flex; flex-direction: column; gap: 6px; height: 100%; min-height: 0; color: #d4d4d8; }
+  /* Con el banco de decoraciones debajo: los parámetros ocupan lo justo (como mucho la mitad) y el banco el resto */
+  .contenido.compacto { flex: 0 1 auto; max-height: 55%; }
+  .botones { gap: 6px; }
+  .mini {
+    background: #27272a; color: #d4d4d8; border: 1px solid #3f3f46; border-radius: 4px; padding: 0 6px; cursor: pointer; font-size: 13px;
+  }
   .cabecera { display: flex; justify-content: space-between; align-items: center; margin-bottom: 3px; }
   .titulo-mini { font-size: 10px; font-weight: bold; color: #71717a; display: block; }
   .contenido {
