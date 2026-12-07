@@ -12,6 +12,7 @@ import {
   esCualquierArchivo,
   esImagenArrastrada,
   esPlantillaArrastrada,
+  esTarArrastrado,
   esTextoArrastrado,
   zonaEncima,
   zonaValida,
@@ -117,5 +118,16 @@ describe("zonas válidas", () => {
     expect(zonaEncima([lista, tarjeta], png, "mapas/tarjeta1/img", contiene)?.nodo).toBe("mapas/tarjeta1");
     expect(zonaEncima([tarjeta, lista], png, "mapas/tarjeta1/img", contiene)?.nodo).toBe("mapas/tarjeta1");
     expect(zonaEncima([lista, tarjeta], png, "mapas/hueco", contiene)?.nodo).toBe("mapas");
+  });
+});
+
+describe("zonas exportadas (.tar)", () => {
+  it("se reconoce por extensión o por MIME, y no se confunde con otras cosas", () => {
+    expect(esTarArrastrado(deRuta("C:\Zonas\Mazmorra.TAR"))).toBe(true);
+    expect(esTarArrastrado(deRuta("zona.tar.gz"))).toBe(false);
+    expect(esTarArrastrado(deRuta("mapa.webp"))).toBe(false);
+    expect(esTarArrastrado(deMime("application/x-tar"))).toBe(true);
+    expect(esTarArrastrado(deMime("image/png"))).toBe(false);
+    expect(esTarArrastrado(deMime(""))).toBe(false); // sin saber qué es: `zonaValida` lo deja pasar como «puede valer»
   });
 });

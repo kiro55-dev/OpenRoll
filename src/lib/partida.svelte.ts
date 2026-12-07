@@ -29,6 +29,13 @@ export interface Zona {
   orden: number;
 }
 
+/** Lo que devuelve «Importar zona» (`ResumenImportacionZona` en partida.rs): la zona nueva y los mapas que no entraron, con su motivo. */
+export interface ResumenImportacionZona {
+  zona: Zona;
+  mapas_importados: number;
+  fallidos: string[];
+}
+
 /** Lo justo del mapa que trae una imagen exportada por OpenRoll (`ResumenMapaImagen` en partida.rs). */
 export interface ResumenMapaImagen {
   nombre: string;
@@ -1653,6 +1660,25 @@ class Partida {
     const zona = await invoke<Zona>("crear_zona");
     await this.recargarZonas();
     await this.seleccionarZona(zona.id);
+  }
+
+  /** Exporta la zona con todos sus mapas (mazmorras incluidas) a `destino`, un `.tar` para compartirla. Solo el host. */
+  async exportarZona(zona: Zona, destino: string) {
+    if (this.mapaActual?.id_zona === zona.id) await this.guardarRejilla(); // que los mapas salgan con la rejilla que se ve
+    await invoke("exportar_zona", { idZona: zona.id, destino });
+  }
+
+  /**
+   * Importa un `.tar` exportado con `exportarZona`: Rust crea una zona NUEVA con sus mapas (rejilla, nombre y mazmorra), que se abre al
+   * acabar. Los mapas que no entran se avisan con su motivo; si ninguno vale, lanza el error y no se crea nada. Solo el host.
+   */
+  async importarZona(rutaOrigen: string): Promise<ResumenImportacionZona | null> {
+    if (esJugador) return null;
+    const resumen = await invoke<ResumenImportacionZona>("importar_zona", { origen: rutaOrigen });
+    await this.recargarZonas();
+    await this.seleccionarZona(resumen.zona.id);
+    if (resumen.fallidos.length) this.avisar(`No se pudieron importar ${resumen.fallidos.length} mapas de la zona: ${resumen.fallidos.join(" · ")}`);
+    return resumen;
   }
 
   async renombrarZona(zona: Zona, nombre: string) {

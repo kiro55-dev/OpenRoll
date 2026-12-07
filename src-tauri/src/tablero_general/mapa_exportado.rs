@@ -91,15 +91,20 @@ impl MapaExportado {
 
     /// El nombre limpio (sin caracteres de control ni bidi, recortado), o `None` si queda vacío.
     pub fn nombre_limpio(&self) -> Option<String> {
-        let limpio: String = self
-            .nombre
-            .chars()
-            .filter(|c| !c.is_control() && !matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}'))
-            .take(MAX_NOMBRE)
-            .collect();
-        let limpio = limpio.trim().to_string();
-        (!limpio.is_empty()).then_some(limpio)
+        limpiar_nombre(&self.nombre)
     }
+}
+
+/// Un nombre que viene de fuera, limpio (sin caracteres de control ni bidi, recortado a `MAX_NOMBRE`), o `None` si queda vacío. Lo usan
+/// el mapa y la zona (`zona_exportada.rs`).
+pub fn limpiar_nombre(nombre: &str) -> Option<String> {
+    let limpio: String = nombre
+        .chars()
+        .filter(|c| !c.is_control() && !matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}'))
+        .take(MAX_NOMBRE)
+        .collect();
+    let limpio = limpio.trim().to_string();
+    (!limpio.is_empty()).then_some(limpio)
 }
 
 // ========================================================

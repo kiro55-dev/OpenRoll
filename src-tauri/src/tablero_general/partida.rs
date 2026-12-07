@@ -29,6 +29,7 @@ use crate::tablero_general::variables::{self, normalizar_variables};
 use crate::tablero_general::visibilidad;
 use crate::tablero_general::macros;
 use crate::tablero_general::mapa_exportado;
+use crate::tablero_general::zona_exportada;
 
 pub struct AppState {
     /// En `Arc` para que el servidor de la sala (red/) también pueda leer y registrar cambios.
@@ -1012,6 +1013,11 @@ pub fn obtener_historial_personal(state: State<'_, AppState>) -> Vec<String> {
 
 #[tauri::command]
 pub fn crear_zona(state: State<'_, AppState>) -> Zona {
+    crear_zona_en(&state, None)
+}
+
+/// Crea una zona al final de la lista. `nombre`: el que lleva (una zona importada); sin él, «Zona N».
+pub fn crear_zona_en(state: &AppState, nombre: Option<String>) -> Zona {
     // Calcular el id y registrar el delta en la MISMA sección crítica: dos llamadas
     // simultáneas ya no pueden obtener el mismo id.
     let mut est = state.lock();
@@ -1022,7 +1028,7 @@ pub fn crear_zona(state: State<'_, AppState>) -> Zona {
 
     let nueva_zona = Zona {
         id,
-        nombre: format!("Zona {}", id),
+        nombre: nombre.unwrap_or_else(|| format!("Zona {}", id)),
         orden,
     };
 
@@ -1052,6 +1058,11 @@ pub fn crear_mapa(
     url_imagen_fondo: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<Mapa, String> {
+    crear_mapa_en(&state, id_zona, url_imagen_fondo)
+}
+
+/// Lo que hace `crear_mapa`, con el estado ya en la mano (también lo usa `importar_zona_en`).
+pub fn crear_mapa_en(state: &AppState, id_zona: u16, url_imagen_fondo: Option<String>) -> Result<Mapa, String> {
     // Solo lee la cabecera de la imagen: se hace antes de coger el lock
     let (ancho, alto) = tamano_de_fondo(&state.almacen.dir(), url_imagen_fondo.as_deref());
     let mut est = state.lock();
@@ -1393,6 +1404,137 @@ fn exportar_mapa_a(dir: &Path, mapa: &Mapa, destino: &Path) -> Result<(), String
         let _ = std::fs::remove_file(&tmp);
         format!("No se pudo guardar el mapa: {e}")
     })
+}
+
+// ---------------------------------------------------------------------------
+// Exportar / importar una ZONA entera en un .tar (`zona_exportada.rs`)
+// ---------------------------------------------------------------------------
+
+/// Exporta la zona `id_zona` con todos sus mapas (en su orden) a `destino` (se le pone la extensión `.tar`).
+#[tauri::command]
+pub async fn exportar_zona(id_zona: u16, destino: String, state: State<'_, AppState>) -> Result<(), String> {
+    let dir = state.almacen.dir().to_path_buf();
+    let (zona, mapas) = {
+        let est = state.lock();
+        let zona = est.zonas.iter().find(|z| z.id == id_zona).cloned().ok_or("Esa zona no existe")?;
+        let mut mapas: Vec<Mapa> = est.mapas.iter().filter(|m| m.id_zona == id_zona).cloned().collect();
+        mapas.sort_by_key(|m| m.orden);
+        (zona, mapas)
+    };
+    tauri::async_runtime::spawn_blocking(move || exportar_zona_a(&dir, &zona.nombre, &mapas, Path::new(&destino)))
+        .await
+        .map_err(|e| format!("No se pudo exportar la zona: {e}"))?
+}
+
+fn exportar_zona_a(dir: &Path, nombre: &str, mapas: &[Mapa], destino: &Path) -> Result<(), String> {
+    let mut destino = destino.to_path_buf();
+    if !destino.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("tar")) {
+        destino.set_extension("tar");
+    }
+    // Temporal + rename: nunca queda un archivo a medias con el nombre elegido
+    let mut tmp = destino.clone().into_os_string();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    let escrito = std::fs::File::create(&tmp)
+        .map_err(|e| format!("No se pudo guardar la zona: {e}"))
+        .and_then(|f| zona_exportada::escribir(dir, nombre, mapas, std::io::BufWriter::new(f)));
+    if let Err(e) = escrito {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    std::fs::rename(&tmp, &destino).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("No se pudo guardar la zona: {e}")
+    })
+}
+
+/// Lo que devuelve `importar_zona`: la zona nueva, cuántos mapas entraron y los que no (con su motivo).
+#[derive(serde::Serialize, Debug)]
+pub struct ResumenImportacionZona {
+    pub zona: Zona,
+    pub mapas_importados: usize,
+    pub fallidos: Vec<String>,
+}
+
+/// Carpeta temporal con los `.webp` de una zona al importarla (`imagenes::importar` lee de un archivo); se borra al soltarla.
+struct CarpetaTemporal(PathBuf);
+
+impl CarpetaTemporal {
+    fn nueva() -> Result<Self, String> {
+        let ruta = std::env::temp_dir().join(format!("openroll-zona-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&ruta).map_err(|e| format!("No se pudo preparar la importación: {e}"))?;
+        Ok(Self(ruta))
+    }
+}
+
+impl Drop for CarpetaTemporal {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Importa un `.tar` exportado con `exportar_zona`: crea una zona NUEVA (al final de la lista) con sus mapas, cada uno con su rejilla, su
+/// nombre y su mazmorra. Solo lectura hasta saber que al menos un mapa vale (si ninguno, no se crea nada); los que fallan después se
+/// cuentan en `fallidos` y los demás entran. Las fichas, lo compartido y las batallas no viajan.
+#[tauri::command]
+pub async fn importar_zona(origen: String, app: AppHandle) -> Result<ResumenImportacionZona, String> {
+    tauri::async_runtime::spawn_blocking(move || importar_zona_en(&app.state::<AppState>(), Path::new(&origen)))
+        .await
+        .map_err(|e| format!("No se pudo importar la zona: {e}"))?
+}
+
+pub fn importar_zona_en(state: &AppState, origen: &Path) -> Result<ResumenImportacionZona, String> {
+    // 1) Solo se mira: cada mapa se valida igual que al importarlo suelto, sin crear nada
+    let mut validos = 0usize;
+    let mut primer_fallo: Option<String> = None;
+    let manifiesto = zona_exportada::recorrer(origen, |_, m, datos| {
+        let valido = datos.and_then(|bytes| match mapa_exportado::leer(&bytes) {
+            Some(Ok(_)) => Ok(()),
+            Some(Err(e)) => Err(e),
+            None => Err("El archivo no trae un mapa de OpenRoll".into()),
+        });
+        match valido {
+            Ok(()) => validos += 1,
+            Err(e) => {
+                primer_fallo.get_or_insert_with(|| format!("«{}»: {e}", m.nombre));
+            }
+        }
+    })?;
+    if validos == 0 {
+        return Err(format!("La zona no trae ningún mapa que se pueda importar{}", primer_fallo.map(|f| format!(" ({f})")).unwrap_or_default()));
+    }
+
+    // 2) La zona y sus mapas, uno a uno (el mapa se lee del archivo de origen: el fondo guardado ya no lleva el bloque)
+    let carpeta = CarpetaTemporal::nueva()?;
+    let zona = crear_zona_en(state, Some(if manifiesto.nombre.is_empty() { "Zona importada".to_string() } else { manifiesto.nombre.clone() }));
+    let dir = state.almacen.dir().to_path_buf();
+    let mut importados = 0usize;
+    let mut fallidos: Vec<String> = Vec::new();
+    // Un solo recorrido: cada mapa se importa según llega (los escribe `escribir` en el orden de la zona)
+    zona_exportada::recorrer(origen, |i, m, datos| {
+        let etiqueta = if m.nombre.is_empty() { format!("mapa {}", i + 1) } else { format!("«{}»", m.nombre) };
+        let resultado = datos.and_then(|bytes| {
+            let datos_mapa = match mapa_exportado::leer(&bytes) {
+                Some(Ok(d)) => d,
+                Some(Err(e)) => return Err(e),
+                None => return Err("El archivo no trae un mapa de OpenRoll".to_string()),
+            };
+            let archivo = carpeta.0.join("mapa.webp");
+            std::fs::write(&archivo, &bytes).map_err(|e| format!("No se pudo preparar el mapa: {e}"))?;
+            let fondo = imagenes::importar(&dir, &archivo, imagenes::Uso::Mapa)?;
+            let mapa = crear_mapa_en(state, zona.id, Some(fondo))?;
+            // Rejilla, nombre y mazmorra; si esto falla el mapa queda con su imagen y la rejilla por defecto
+            cargar_mapa_exportado_en(mapa.id, &datos_mapa, true, state)
+                .map_err(|e| format!("se importó la imagen pero no su mazmorra ({e})"))?;
+            Ok(())
+        });
+        match resultado {
+            Ok(()) => importados += 1,
+            Err(e) => fallidos.push(format!("{etiqueta}: {e}")),
+        }
+    })?;
+    let zona = state.lock().zonas.iter().find(|z| z.id == zona.id).cloned().unwrap_or(zona);
+    Ok(ResumenImportacionZona { zona, mapas_importados: importados, fallidos })
 }
 
 /// Cuántas ediciones de mazmorra se pueden deshacer.
@@ -2362,6 +2504,103 @@ mod tests_partidas {
         renombrar_mapa_para_prueba(&state, "Mío");
         let mapa = cargar_mapa_exportado_en(1, &datos, false, &state).unwrap();
         assert_eq!(mapa.nombre, "Mío");
+    }
+
+    #[test]
+    fn una_zona_se_exporta_a_un_tar_y_se_importa_como_zona_nueva_con_todos_sus_mapas() {
+        use crate::tablero_general::mazmorra::{Mazmorra, Tramo};
+        let origen = estado_en_a("zona_origen");
+        procesar_delta(&origen, DeltaPartida::ZonaCreada(Zona { id: 1, nombre: "Mazmorra del rey".into(), orden: 0 }));
+        let mazmorra = Mazmorra {
+            suelo: vec![Tramo { y: 2, x0: 1, x1: 3, v: 7 }],
+            explorado: vec![Tramo { y: 2, x0: 1, x1: 2, v: 1 }],
+            ocultar_fuera: true,
+            ..Mazmorra::default()
+        };
+        let mapa = |id: u16, nombre: &str, orden: u16, mazmorra: Option<Mazmorra>| Mapa {
+            id, id_zona: 1, nombre: nombre.into(), url_imagen_fondo: None, ancho: 400, alto: 200, rejilla: 40,
+            color_opacidad: vec![9, 8, 7, 6], grosor: 4, orden, compartido: true, batalla: None, mazmorra,
+        };
+        // Ids y orden «al revés» de propósito: el orden de la zona es el del campo `orden`, no el del id
+        let b = mapa(2, "Sótano", 1, Some(mazmorra.clone()));
+        let a = mapa(5, "Entrada", 0, None);
+        procesar_delta(&origen, DeltaPartida::MapaCreado(zona(1), b));
+        procesar_delta(&origen, DeltaPartida::MapaCreado(zona(1), a));
+        let mut mapas: Vec<Mapa> = origen.lock().mapas.clone();
+        mapas.sort_by_key(|m| m.orden);
+        let carpeta = crate::tablero_general::almacen::pruebas::dir_temporal("zona_tar");
+        std::fs::create_dir_all(&carpeta).unwrap();
+        let tar = carpeta.join("zona");
+        exportar_zona_a(&origen.almacen.dir(), "Mazmorra del rey", &mapas, &tar).unwrap(); // sin extensión: se le pone .tar
+        let tar = carpeta.join("zona.tar");
+        assert!(tar.exists() && !carpeta.join("zona.tar.tmp").exists());
+
+        let destino = estado_en_a("zona_destino");
+        let zonas_antes = destino.lock().zonas.len();
+        let resumen = importar_zona_en(&destino, &tar).unwrap();
+        assert_eq!((resumen.mapas_importados, resumen.fallidos.len()), (2, 0), "{:?}", resumen.fallidos);
+        assert_eq!(resumen.zona.nombre, "Mazmorra del rey");
+        let est = destino.lock();
+        assert_eq!(est.zonas.len(), zonas_antes + 1, "es una zona NUEVA");
+        let mut importados: Vec<&Mapa> = est.mapas.iter().filter(|m| m.id_zona == resumen.zona.id).collect();
+        importados.sort_by_key(|m| m.orden);
+        assert_eq!(importados.iter().map(|m| m.nombre.as_str()).collect::<Vec<_>>(), ["Entrada", "Sótano"]);
+        assert!(importados.iter().all(|m| m.rejilla == 40 && m.grosor == 4 && m.color_opacidad == vec![9, 8, 7, 6] && !m.compartido));
+        assert_eq!(importados[0].mazmorra, None);
+        assert_eq!(importados[1].mazmorra, Some(mazmorra));
+        assert!(importados.iter().all(|m| m.url_imagen_fondo.is_some()), "el fondo (negro, el mapa no tenía) se guardó en imagenes/");
+    }
+
+    #[test]
+    fn importar_una_zona_con_un_mapa_roto_trae_los_buenos_y_sin_ninguno_bueno_no_crea_nada() {
+        use crate::tablero_general::zona_exportada::{MapaDeZona, ZonaExportada, FORMATO, VERSION};
+        let origen = estado_en_a("zona_rota_origen");
+        let bueno = Mapa {
+            id: 1, id_zona: 1, nombre: "Bueno".into(), url_imagen_fondo: None, ancho: 200, alto: 100, rejilla: 50,
+            color_opacidad: vec![255, 255, 255, 76], grosor: 1, orden: 0, compartido: false, batalla: None, mazmorra: None,
+        };
+        let webp = mapa_exportado::exportar(&origen.almacen.dir(), &bueno).unwrap();
+        let tar = |entradas: Vec<(&str, Vec<u8>)>| {
+            let mut t = tar::Builder::new(Vec::new());
+            let manifiesto = ZonaExportada {
+                formato: FORMATO.into(),
+                version: VERSION,
+                nombre: "Rota".into(),
+                mapas: entradas.iter().skip(0).map(|(n, _)| MapaDeZona { archivo: (*n).into(), nombre: (*n).into() }).collect(),
+            };
+            let mut todas = vec![("zona.json", serde_json::to_vec(&manifiesto).unwrap())];
+            todas.extend(entradas);
+            for (n, d) in todas {
+                let mut h = tar::Header::new_gnu();
+                h.set_size(d.len() as u64);
+                h.set_mode(0o644);
+                t.append_data(&mut h, n, d.as_slice()).unwrap();
+            }
+            t.into_inner().unwrap()
+        };
+        let carpeta = crate::tablero_general::almacen::pruebas::dir_temporal("zona_rota");
+        std::fs::create_dir_all(&carpeta).unwrap();
+        let destino = estado_en_a("zona_rota_destino");
+
+        // Uno bueno y uno que no trae mapa: entra el bueno y se avisa del otro
+        let parcial = carpeta.join("parcial.tar");
+        std::fs::write(&parcial, tar(vec![("mapas/001.webp", webp.clone()), ("mapas/002.webp", b"basura".to_vec())])).unwrap();
+        let r = importar_zona_en(&destino, &parcial).unwrap();
+        assert_eq!(r.mapas_importados, 1);
+        assert_eq!(r.fallidos.len(), 1);
+        assert!(r.fallidos[0].contains("mapas/002.webp"), "{:?}", r.fallidos);
+
+        // Ninguno bueno: error y no se crea la zona
+        let zonas = destino.lock().zonas.len();
+        let mal = carpeta.join("mal.tar");
+        std::fs::write(&mal, tar(vec![("mapas/001.webp", b"basura".to_vec())])).unwrap();
+        assert!(importar_zona_en(&destino, &mal).is_err());
+        assert_eq!(destino.lock().zonas.len(), zonas);
+        // Un archivo que no es un tar
+        let no_tar = carpeta.join("no.tar");
+        std::fs::write(&no_tar, b"no soy un tar").unwrap();
+        assert!(importar_zona_en(&destino, &no_tar).is_err());
+        assert_eq!(destino.lock().zonas.len(), zonas);
     }
 
     fn renombrar_mapa_para_prueba(state: &AppState, nombre: &str) {

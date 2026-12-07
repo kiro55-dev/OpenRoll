@@ -171,6 +171,13 @@ function crearBackend() {
           b.zonas.push(z);
           return clon(z);
         }
+        case "exportar_zona": return;
+        case "importar_zona": {
+          // Rust crea la zona nueva con sus mapas; aquí solo la zona (la lista de mapas la lee el store aparte)
+          const z = { id: Math.max(...b.zonas.map((x) => x.id)) + 1, nombre: "Importada", orden: b.zonas.length };
+          b.zonas.push(z);
+          return { zona: clon(z), mapas_importados: 2, fallidos: args.origen === "parcial.tar" ? ["«Roto»: dañado"] : [] };
+        }
         case "modificar_zona": b.zonas = b.zonas.map((z) => (z.id === args.zona.id ? clon(args.zona) : z)); return;
         case "eliminar_zona": {
           b.papelera.push({ zonas: clon(b.zonas.filter((z) => z.id === args.zona.id)), banco: [] });
@@ -348,6 +355,26 @@ describe("ficha de la que salen las variables de una tirada", () => {
     backend.instancias = backend.instancias.filter((i) => i.id_instancia !== 2);
     await partida.recargarEntidades();
     expect(partida.fichaParaVariables).toBeNull();
+  });
+});
+
+describe("exportar e importar una zona entera (.tar)", () => {
+  it("exportar manda la zona y el destino; importar recarga las zonas y abre la nueva", async () => {
+    const partida = await nuevoStore();
+    await partida.exportarZona(partida.zonas.find((z) => z.id === 2)!, "C:/zonas/z.tar");
+    expect(llamadas("exportar_zona")[0].args).toEqual({ idZona: 2, destino: "C:/zonas/z.tar" });
+
+    const r = await partida.importarZona("C:/zonas/z.tar");
+    expect(llamadas("importar_zona")[0].args).toEqual({ origen: "C:/zonas/z.tar" });
+    expect(r?.mapas_importados).toBe(2);
+    expect(partida.zonas.map((z) => z.nombre)).toContain("Importada");
+    expect(partida.zonaId).toBe(r?.zona.id); // la zona nueva queda abierta
+  });
+
+  it("los mapas que no entraron se avisan con su motivo", async () => {
+    const partida = await nuevoStore();
+    await partida.importarZona("parcial.tar");
+    expect(partida.avisos).toContain("Roto");
   });
 });
 

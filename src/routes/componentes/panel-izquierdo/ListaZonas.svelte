@@ -2,6 +2,11 @@
 <script lang="ts">
   import { ayuda } from "$lib/ajustesVista.svelte";
   import { flip } from "svelte/animate";
+  import { onMount } from "svelte";
+  import { save } from "@tauri-apps/plugin-dialog";
+  import { notificaciones } from "$lib/notificaciones.svelte";
+  import { alSoltarArchivos } from "$lib/soltarArchivos";
+  import { zonaSoltar, esTarArrastrado } from "$lib/arrastreSO";
   import { partida, type Zona } from "$lib/partida.svelte";
   import { ListaOrdenable } from "$lib/ordenable.svelte";
   import { esJugador } from "$lib/modo";
@@ -37,13 +42,44 @@
     if (nombre !== z.nombre) await partida.renombrarZona(z, nombre);
   }
 
+  // ---- Exportar / importar una zona entera (un .tar con todos sus mapas) ----
+  async function exportar(zona: Zona) {
+    menu = null;
+    const nombre = (zona.nombre.trim() || "zona").replace(/[\\/:*?"<>|]/g, "_");
+    const destino = await save({ defaultPath: `${nombre}.tar`, filters: [{ name: "Zona de OpenRoll (tar)", extensions: ["tar"] }] });
+    if (!destino) return;
+    try {
+      await partida.exportarZona(zona, destino);
+      notificaciones.mostrar(`Zona «${zona.nombre}» exportada`);
+    } catch (err) {
+      partida.avisar(`No se pudo exportar la zona: ${err}`);
+    }
+  }
+
+  async function importarDe(ruta: string) {
+    notificaciones.mostrar("Importando zona…");
+    try {
+      const r = await partida.importarZona(ruta);
+      if (r) notificaciones.mostrar(`Zona «${r.zona.nombre}» importada (${r.mapas_importados} ${r.mapas_importados === 1 ? "mapa" : "mapas"})`);
+    } catch (err) {
+      partida.avisar(`No se pudo importar la zona: ${err}`);
+    }
+  }
+
+  // Soltar un .tar del sistema sobre la lista de zonas la importa (el resaltado azul lo pone `zonaSoltar`, con el mismo criterio)
+  onMount(() =>
+    alSoltarArchivos(async ([ruta], el) => {
+      if (/\.tar$/i.test(ruta) && el?.closest(".sub-zonas")) await importarDe(ruta);
+    })
+  );
+
   function abrirMenu(e: MouseEvent, zona: Zona) {
     e.preventDefault();
     menu = { x: e.clientX, y: e.clientY, zona };
   }
 </script>
 
-<div class="lista">
+<div class="lista sub-zonas" use:zonaSoltar={{ acepta: (a) => !esJugador && a.some(esTarArrastrado) }}>
   <span class="titulo-mini">ZONAS</span>
   <div class="scroll">
     {#each lista.visuales as z, i (z.id)}
@@ -81,7 +117,7 @@
       </div>
     {/each}
     {#if !esJugador}
-      <button class="item-zona nueva" onclick={() => partida.crearZona()} title={ayuda("Añadir zona")}>+</button>
+      <button class="item-zona nueva" onclick={() => partida.crearZona()} title={ayuda("Clic: añadir zona\nArrastrar aquí un .tar exportado: importar la zona con todos sus mapas")}>+</button>
     {/if}
   </div>
 </div>
@@ -102,6 +138,7 @@
     onCerrar={() => (menu = null)}
     opciones={[
       { texto: "Cambiar nombre", accion: () => iniciarEdicion(zona) },
+      { texto: "Exportar zona", accion: () => exportar(zona) },
       { texto: "Borrar zona", peligro: true, accion: () => partida.borrarZona(zona) }
     ]}
   />

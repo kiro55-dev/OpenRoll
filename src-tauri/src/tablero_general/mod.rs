@@ -14,6 +14,7 @@ pub mod instancias;
 pub mod jugadores;
 pub mod macros;
 pub mod mapa_exportado;
+pub mod zona_exportada;
 pub mod mazmorra;
 pub mod miniaturas;
 pub mod partidas;

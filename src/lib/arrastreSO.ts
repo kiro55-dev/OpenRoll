@@ -53,6 +53,11 @@ export function esPlantillaArrastrada(a: ArchivoArrastrado): boolean {
   return a.ext ? a.ext === "html" || a.ext === "htm" : a.mime === "text/html";
 }
 
+/** ¿Es un `.tar`? (una zona exportada por OpenRoll con todos sus mapas; no se sabe si lo es de verdad hasta soltarlo) */
+export function esTarArrastrado(a: ArchivoArrastrado): boolean {
+  return a.ext ? a.ext === "tar" : a.mime === "application/x-tar" || a.mime === "application/tar";
+}
+
 /** ¿Es un archivo de texto (.txt)? */
 export function esTextoArrastrado(a: ArchivoArrastrado): boolean {
   return a.ext ? a.ext === "txt" : a.mime === "text/plain";
