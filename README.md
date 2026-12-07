@@ -58,5 +58,6 @@ Herramientas:
 -Oscuridad: determina las áreas oscuras de la mazmorra, donde el usuario deberá tener luz propia o visión nocturna.
 -Luz: determina zonas de la mazmorra con una fuente de luz, solo aplica si esa zona es oscura, ya que si no lo es poner luz es como si no se hiciera nada.
 -Zona inicial: indica las zonas que los jugadores ven desde el principio.
+-Decoración: añades imágenes o animaciones en cualquier lugar sobre el mapa sobre el fondo, independientemente de las cuadrículas
 
 El host puede determinar si lo que hay fuera de la mazmorra es todo negro, es decir, que si lo único que importa del mapa actual es la dungeon, hace que el resto de jugadores solo se puedan mover por la dungeon. Los jugadores solo pueden moverse por las zonas ya descubiertas, las que no lo han sido ni si quiera lo ven representado los jugadores.
