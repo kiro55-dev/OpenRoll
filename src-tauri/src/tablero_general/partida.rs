@@ -24,10 +24,11 @@ use crate::tablero_general::modelos::*;
 use crate::tablero_general::papelera;
 use crate::tablero_general::partidas;
 use crate::tablero_general::recursos;
-use crate::tablero_general::tablero::{self, AvisoTablero};
+use crate::tablero_general::tablero::{self, AvisoTablero, Rejilla};
 use crate::tablero_general::variables::{self, normalizar_variables};
 use crate::tablero_general::visibilidad;
 use crate::tablero_general::macros;
+use crate::tablero_general::mapa_exportado;
 
 pub struct AppState {
     /// En `Arc` para que el servidor de la sala (red/) también pueda leer y registrar cambios.
@@ -1269,16 +1270,129 @@ pub fn editar_mazmorra_en(id_mapa: u16, edicion: &EdicionMazmorra, state: &AppSt
     let mut est = state.lock();
     let mapa = est.mapas.iter().find(|m| m.id == id_mapa).ok_or("Ese mapa no existe")?;
     let cambios = mazmorra::resolver(mapa, edicion)?;
-    if !cambios.vacio() {
-        let inverso = mazmorra::inverso(mapa, &cambios);
-        registrar(&mut est, &state.almacen, DeltaPartida::MazmorraCambiada { id_mapa, cambios });
-        est.deshacer_mazmorra.push((id_mapa, inverso));
-        if est.deshacer_mazmorra.len() > MAX_DESHACER_MAZMORRA {
-            est.deshacer_mazmorra.remove(0);
-        }
-        est.rehacer_mazmorra.clear(); // una edición nueva deja sin sentido lo que se podía rehacer
-    }
+    registrar_mazmorra_deshacible(&mut est, &state.almacen, id_mapa, cambios);
     est.mapas.iter().find(|m| m.id == id_mapa).cloned().ok_or_else(|| "Ese mapa no existe".into())
+}
+
+/// Registra unos cambios de mazmorra del host y apila su inverso para Ctrl+Z (vaciando lo que se podía rehacer). Sin cambios, nada.
+fn registrar_mazmorra_deshacible(est: &mut EstadoPartida, almacen: &Almacen, id_mapa: u16, cambios: mazmorra::CambiosMazmorra) {
+    if cambios.vacio() {
+        return;
+    }
+    let Some(mapa) = est.mapas.iter().find(|m| m.id == id_mapa) else { return };
+    let inverso = mazmorra::inverso(mapa, &cambios);
+    registrar(est, almacen, DeltaPartida::MazmorraCambiada { id_mapa, cambios });
+    est.deshacer_mazmorra.push((id_mapa, inverso));
+    if est.deshacer_mazmorra.len() > MAX_DESHACER_MAZMORRA {
+        est.deshacer_mazmorra.remove(0);
+    }
+    est.rehacer_mazmorra.clear(); // una edición nueva deja sin sentido lo que se podía rehacer
+}
+
+// ---------------------------------------------------------------------------
+// Exportar / importar un mapa con su mazmorra (`mapa_exportado.rs`)
+// ---------------------------------------------------------------------------
+
+/// Lo justo de un mapa que trae una imagen, para decidir el aviso antes de importarla.
+#[derive(serde::Serialize)]
+pub struct ResumenMapaImagen {
+    pub nombre: String,
+    pub tiene_mazmorra: bool,
+}
+
+/// ¿Trae esta imagen (un `.webp` exportado por OpenRoll) un mapa? `None` si no trae ninguno.
+#[tauri::command]
+pub async fn leer_mapa_de_imagen(origen: String) -> Result<Option<ResumenMapaImagen>, String> {
+    let datos = tauri::async_runtime::spawn_blocking(move || mapa_exportado::leer_archivo(Path::new(&origen)))
+        .await
+        .map_err(|e| format!("No se pudo leer la imagen: {e}"))??;
+    Ok(datos.map(|d| ResumenMapaImagen { nombre: d.nombre_limpio().unwrap_or_default(), tiene_mazmorra: d.mazmorra.is_some() }))
+}
+
+/// Tras poner `origen` de fondo del mapa `id_mapa`: si la imagen trae un mapa de OpenRoll, el mapa toma su rejilla (con las mismas
+/// casillas aunque la imagen se haya reducido), su nombre si `con_nombre` (un mapa nuevo) y su mazmorra, que SUSTITUYE a la que tuviera
+/// (se deshace con Ctrl+Z en el modo creador). Se lee del archivo de ORIGEN: el fondo guardado ya no lleva el bloque. Devuelve el mapa
+/// como queda, o `None` si la imagen no traía nada (y no se toca nada).
+#[tauri::command]
+pub async fn cargar_mapa_de_imagen(
+    id_mapa: u16,
+    origen: String,
+    con_nombre: bool,
+    state: State<'_, AppState>,
+) -> Result<Option<Mapa>, String> {
+    let datos = tauri::async_runtime::spawn_blocking(move || mapa_exportado::leer_archivo(Path::new(&origen)))
+        .await
+        .map_err(|e| format!("No se pudo leer la imagen: {e}"))??;
+    let Some(datos) = datos else { return Ok(None) };
+    cargar_mapa_exportado_en(id_mapa, &datos, con_nombre, &state).map(Some)
+}
+
+pub fn cargar_mapa_exportado_en(
+    id_mapa: u16,
+    datos: &mapa_exportado::MapaExportado,
+    con_nombre: bool,
+    state: &AppState,
+) -> Result<Mapa, String> {
+    let mut est = state.lock();
+    let actual = est.mapas.iter().find(|m| m.id == id_mapa).cloned().ok_or("Ese mapa no existe")?;
+    // Todo se comprueba ANTES de registrar nada: si algo no vale, el mapa se queda como estaba
+    let mut nuevo = actual.clone();
+    nuevo.rejilla = mapa_exportado::rejilla_para(datos, actual.ancho, actual.alto)?;
+    nuevo.grosor = datos.grosor.min(20);
+    if datos.color_opacidad.len() == 4 {
+        nuevo.color_opacidad = datos.color_opacidad.clone();
+    }
+    if con_nombre {
+        if let Some(nombre) = datos.nombre_limpio() {
+            nuevo.nombre = nombre;
+        }
+    }
+    tablero::validar_mapa(&nuevo)?;
+    let cambios = match &datos.mazmorra {
+        Some(m) => {
+            let importada = mazmorra::validar_importada(Rejilla::de(&nuevo), m)?;
+            let antes = actual.mazmorra.clone().unwrap_or_default();
+            let mut c = mazmorra::diferencia(&antes, &importada);
+            if antes.ocultar_fuera != importada.ocultar_fuera {
+                c.ocultar_fuera = Some(importada.ocultar_fuera);
+            }
+            c
+        }
+        None => mazmorra::CambiosMazmorra::default(),
+    };
+
+    if nuevo != actual {
+        registrar(&mut est, &state.almacen, DeltaPartida::MapaModificado(nuevo));
+    }
+    registrar_mazmorra_deshacible(&mut est, &state.almacen, id_mapa, cambios);
+    est.mapas.iter().find(|m| m.id == id_mapa).cloned().ok_or_else(|| "Ese mapa no existe".into())
+}
+
+/// Exporta el mapa a `destino` (se le pone la extensión `.webp`): su fondo con el mapa (mazmorra, rejilla y nombre) en el bloque XMP.
+#[tauri::command]
+pub async fn exportar_mapa(id_mapa: u16, destino: String, state: State<'_, AppState>) -> Result<(), String> {
+    let dir = state.almacen.dir().to_path_buf();
+    let mapa = state.lock().mapas.iter().find(|m| m.id == id_mapa).cloned().ok_or("Ese mapa no existe")?;
+    tauri::async_runtime::spawn_blocking(move || exportar_mapa_a(&dir, &mapa, Path::new(&destino)))
+        .await
+        .map_err(|e| format!("No se pudo exportar el mapa: {e}"))?
+}
+
+fn exportar_mapa_a(dir: &Path, mapa: &Mapa, destino: &Path) -> Result<(), String> {
+    let bytes = mapa_exportado::exportar(dir, mapa)?;
+    let mut destino = destino.to_path_buf();
+    if !destino.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("webp")) {
+        destino.set_extension("webp");
+    }
+    // Temporal + rename: nunca queda un archivo a medias con el nombre elegido
+    let mut tmp = destino.clone().into_os_string();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    std::fs::write(&tmp, &bytes).map_err(|e| format!("No se pudo guardar el mapa: {e}"))?;
+    std::fs::rename(&tmp, &destino).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("No se pudo guardar el mapa: {e}")
+    })
 }
 
 /// Cuántas ediciones de mazmorra se pueden deshacer.
@@ -2197,6 +2311,62 @@ mod tests_partidas {
         editar_mazmorra_en(1, &EdicionMazmorra::Suelo { casillas: suelo(1), color: Some([90, 90, 90, 255]), muro }, &state).unwrap();
         assert!(rehacer_mazmorra_en(&state).unwrap().is_none());
         assert_eq!(casillas(&state), 2);
+    }
+
+    #[test]
+    fn cargar_un_mapa_exportado_pone_rejilla_nombre_y_mazmorra_y_ctrl_z_la_quita() {
+        use crate::tablero_general::mapa_exportado::MapaExportado;
+        use crate::tablero_general::mazmorra::{EdicionMazmorra, EstiloMuro, Mazmorra, Tramo};
+        let state = estado_en_a("cargar_mapa_exportado");
+        // El mapa de destino: 1000×500 con la imagen ya reducida, rejilla 50 y algo de mazmorra propia
+        let destino = Mapa {
+            id: 1, id_zona: 1, nombre: "1".into(), url_imagen_fondo: None, ancho: 1000, alto: 500, rejilla: 50,
+            color_opacidad: vec![255, 255, 255, 76], grosor: 1, orden: 0, compartido: false, batalla: None, mazmorra: None,
+        };
+        procesar_delta(&state, DeltaPartida::MapaCreado(zona(1), destino));
+        let muro = EstiloMuro { color: [0, 0, 0, 255], grosor: 3 };
+        editar_mazmorra_en(1, &EdicionMazmorra::Suelo { casillas: vec![Tramo { y: 9, x0: 0, x1: 1, v: 1 }], color: Some([9, 9, 9, 255]), muro }, &state)
+            .unwrap();
+        let propia = state.lock().mapas[0].mazmorra.clone();
+
+        // Lo exportado: 2000×1000 con rejilla 40 → 50 × 25 casillas
+        let mazmorra = Mazmorra {
+            suelo: vec![Tramo { y: 20, x0: 40, x1: 49, v: 7 }],
+            explorado: vec![Tramo { y: 20, x0: 40, x1: 42, v: 1 }],
+            ocultar_fuera: true,
+            ..Mazmorra::default()
+        };
+        let origen = Mapa {
+            id: 9, id_zona: 9, nombre: "Cripta".into(), url_imagen_fondo: None, ancho: 2000, alto: 1000, rejilla: 40,
+            color_opacidad: vec![1, 2, 3, 4], grosor: 5, orden: 0, compartido: false, batalla: None, mazmorra: Some(mazmorra.clone()),
+        };
+        let datos = MapaExportado::de_mapa(&origen, 2000, 1000);
+
+        // Una mazmorra que no cabe no toca nada
+        let mut mala = datos.clone();
+        mala.mazmorra = Some(Mazmorra { suelo: vec![Tramo { y: 30, x0: 0, x1: 0, v: 1 }], ..Mazmorra::default() });
+        assert!(cargar_mapa_exportado_en(1, &mala, true, &state).is_err());
+        assert_eq!(state.lock().mapas[0].rejilla, 50);
+
+        let mapa = cargar_mapa_exportado_en(1, &datos, true, &state).unwrap();
+        assert_eq!((mapa.rejilla, mapa.grosor, mapa.color_opacidad.clone()), (20, 5, vec![1, 2, 3, 4]));
+        assert_eq!(Rejilla::de(&mapa), Rejilla { columnas: 50, filas: 25 });
+        assert_eq!(mapa.nombre, "Cripta");
+        assert_eq!(mapa.mazmorra, Some(mazmorra));
+
+        // Ctrl+Z en el modo creador devuelve la mazmorra de antes (la rejilla se queda)
+        deshacer_mazmorra_en(&state).unwrap();
+        assert_eq!(state.lock().mapas[0].mazmorra, propia);
+
+        // Sin `con_nombre` (cambiar la imagen de un mapa que ya existe) el nombre no cambia
+        renombrar_mapa_para_prueba(&state, "Mío");
+        let mapa = cargar_mapa_exportado_en(1, &datos, false, &state).unwrap();
+        assert_eq!(mapa.nombre, "Mío");
+    }
+
+    fn renombrar_mapa_para_prueba(state: &AppState, nombre: &str) {
+        let mapa = Mapa { nombre: nombre.into(), ..state.lock().mapas[0].clone() };
+        procesar_delta(state, DeltaPartida::MapaModificado(mapa));
     }
 
     #[test]

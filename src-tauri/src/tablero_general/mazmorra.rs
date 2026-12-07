@@ -779,8 +779,83 @@ pub fn resolver(mapa: &Mapa, edicion: &EdicionMazmorra) -> Result<CambiosMazmorr
     Ok(c)
 }
 
+/// Una mazmorra que llega de FUERA (la de un mapa exportado, ver `mapa_exportado.rs`): entrada NO fiable. La comprueba contra la
+/// rejilla del mapa donde se va a poner y la devuelve limpia (capas sin repetidos, `inicial` y `explorado` solo sobre suelo, candado
+/// solo en puertas cerradas, sin los campos derivados de los jugadores), o el motivo por el que no vale.
+pub fn validar_importada(r: Rejilla, m: &Mazmorra) -> Result<Mazmorra, String> {
+    if u32::from(r.columnas) * u32::from(r.filas) > MAX_CASILLAS_MAPA {
+        return Err(format!("El mapa tiene demasiadas casillas para una mazmorra (como mucho {MAX_CASILLAS_MAPA})"));
+    }
+    let capa = |c: &[Tramo], valor_fijo: bool| -> Result<CapaDensa, String> {
+        if c.len() > MAX_CASILLAS_MAPA as usize || contar(c) > MAX_CASILLAS_MAPA as usize {
+            return Err("La mazmorra tiene demasiadas casillas".into());
+        }
+        if c.iter().any(|t| t.x0 > t.x1 || t.x1 >= r.columnas || t.y >= r.filas) {
+            return Err("La mazmorra tiene casillas fuera del mapa".into());
+        }
+        let mut d = densa(c);
+        if valor_fijo {
+            d.values_mut().for_each(|v| *v = 1);
+        }
+        Ok(d)
+    };
+    let suelo = capa(&m.suelo, false)?;
+    let oscuro = capa(&m.oscuro, true)?;
+    let sobre_suelo = |d: CapaDensa| -> CapaDensa { d.into_iter().filter(|(k, _)| suelo.contains_key(k)).collect() };
+    let inicial = sobre_suelo(capa(&m.inicial, true)?);
+    let explorado = sobre_suelo(capa(&m.explorado, true)?);
+
+    if m.muros.len() > MAX_MUROS {
+        return Err(format!("Una mazmorra puede tener como mucho {MAX_MUROS} muros"));
+    }
+    let mut muros: BTreeMap<Borde, Muro> = BTreeMap::new();
+    for w in &m.muros {
+        if !borde_valido(r, w.borde) {
+            return Err("La mazmorra tiene muros fuera del mapa".into());
+        }
+        if w.grosor == 0 || w.grosor > MAX_GROSOR_MURO {
+            return Err(format!("El grosor de un muro va de 1 a {MAX_GROSOR_MURO}"));
+        }
+        let mut w = w.clone();
+        w.color[3] = 255; // los muros son siempre opacos
+        if w.puerta.is_none() {
+            (w.candado, w.sobre_muro, w.atras) = (false, false, false);
+        } else if w.candado {
+            w.puerta = Some(false); // con candado, cerrada
+        }
+        if muros.insert(w.borde, w).is_some() {
+            return Err("La mazmorra tiene dos muros en el mismo borde".into());
+        }
+    }
+
+    if m.luces.len() > MAX_LUCES {
+        return Err(format!("Una mazmorra puede tener como mucho {MAX_LUCES} luces"));
+    }
+    let mut luces: BTreeMap<(u16, u16), Luz> = BTreeMap::new();
+    for l in &m.luces {
+        if l.x >= r.columnas || l.y >= r.filas {
+            return Err("La mazmorra tiene luces fuera del mapa".into());
+        }
+        validar_radio(l.radio)?;
+        if luces.insert((l.y, l.x), *l).is_some() {
+            return Err("La mazmorra tiene dos luces en la misma casilla".into());
+        }
+    }
+
+    Ok(Mazmorra {
+        suelo: de_densa(&suelo),
+        oscuro: de_densa(&oscuro),
+        inicial: de_densa(&inicial),
+        explorado: de_densa(&explorado),
+        muros: muros.into_values().collect(),
+        luces: luces.into_values().collect(),
+        ocultar_fuera: m.ocultar_fuera,
+        ..Mazmorra::default()
+    })
+}
+
 /// Lo que hay que cambiar para pasar de `antes` a `despues` (capas, muros y luces; no `ocultar_fuera`).
-fn diferencia(antes: &Mazmorra, despues: &Mazmorra) -> CambiosMazmorra {
+pub(crate) fn diferencia(antes: &Mazmorra, despues: &Mazmorra) -> CambiosMazmorra {
     let mut c = CambiosMazmorra::default();
     let capa = |a: &[Tramo], d: &[Tramo]| -> (Capa, Capa) {
         let (a, d) = (densa(a), densa(d));

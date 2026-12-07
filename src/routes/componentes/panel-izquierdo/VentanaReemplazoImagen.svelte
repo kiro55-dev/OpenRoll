@@ -3,7 +3,14 @@
 <script lang="ts">
   import type { Mapa } from "$lib/partida.svelte";
 
-  let { mapa, onConfirmar, onCancelar }: { mapa: Mapa; onConfirmar: () => void; onCancelar: () => void } = $props();
+  // `pierdeMazmorra`: la imagen nueva (un .webp exportado por OpenRoll) trae una mazmorra que sustituirá a la del mapa
+  let {
+    mapa,
+    pierdeMazmorra = false,
+    onConfirmar,
+    onCancelar
+  }: { mapa: Mapa; pierdeMazmorra?: boolean; onConfirmar: () => void; onCancelar: () => void } = $props();
+  const tieneImagen = $derived(!!mapa.url_imagen_fondo?.trim());
 
   let pos = $state({ x: 240, y: 90 });
 
@@ -35,7 +42,14 @@
 
   <div class="cuerpo-flotante">
     <p class="texto-modal">
-      El mapa "<strong>{mapa.nombre}</strong>" ya tiene una imagen.
+      {#if tieneImagen}
+        El mapa "<strong>{mapa.nombre}</strong>" ya tiene una imagen.
+      {:else}
+        El mapa "<strong>{mapa.nombre}</strong>" ya tiene una mazmorra.
+      {/if}
+      {#if pierdeMazmorra}
+        <span class="aviso-mazmorra">La imagen que importas trae una mazmorra: se perderá la mazmorra actual del mapa.</span>
+      {/if}
       <span>¿Deseas reemplazarla?</span>
     </p>
 
@@ -75,6 +89,7 @@
   .cuerpo-flotante { padding: 10px 12px; display: flex; flex-direction: column; gap: 12px; }
   .texto-modal { margin: 0; color: #e4e4e7; font-size: 11px; line-height: 1.4; }
   .texto-modal span { display: block; margin-top: 3px; color: #a1a1aa; font-size: 10px; }
+  .texto-modal .aviso-mazmorra { color: #fbbf24; font-size: 11px; margin-top: 6px; }
   .acciones-modal { display: flex; gap: 8px; justify-content: flex-end; }
   .btn-cancelar, .btn-confirmar {
     border: none; padding: 5px 10px; border-radius: 4px; font-size: 11px; font-weight: 500; cursor: pointer;

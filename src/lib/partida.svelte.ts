@@ -29,6 +29,12 @@ export interface Zona {
   orden: number;
 }
 
+/** Lo justo del mapa que trae una imagen exportada por OpenRoll (`ResumenMapaImagen` en partida.rs). */
+export interface ResumenMapaImagen {
+  nombre: string;
+  tiene_mazmorra: boolean;
+}
+
 export interface Mapa {
   id: number;
   id_zona: number;
@@ -1705,7 +1711,43 @@ class Partida {
       console.error("No se pudo crear el mapa:", err);
       return;
     }
+    // Un .webp exportado por OpenRoll trae su mapa (mazmorra, rejilla y nombre): un mapa nuevo lo toma entero
+    if (rutaOrigen) await this.#cargarMapaDeImagen(nuevo.id, rutaOrigen, true);
     await this.recargarMapas(nuevo.id); // abre el mapa nuevo
+  }
+
+  /** ¿Trae esta imagen (un `.webp` exportado por OpenRoll) un mapa? `null` si no (o si no se puede leer). Solo el host. */
+  async leerMapaDeImagen(rutaOrigen: string): Promise<ResumenMapaImagen | null> {
+    if (esJugador || !/\.webp$/i.test(rutaOrigen)) return null;
+    try {
+      return await invoke<ResumenMapaImagen | null>("leer_mapa_de_imagen", { origen: rutaOrigen });
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Tras poner `rutaOrigen` de fondo del mapa: si es un `.webp` exportado por OpenRoll, el mapa toma su rejilla, su mazmorra (que
+   * sustituye a la que tuviera; Ctrl+Z en el modo creador la devuelve) y, con `conNombre` (un mapa nuevo), su nombre. Lo lee Rust del
+   * archivo de origen. Un error (mazmorra dañada o que no encaja) se avisa y deja el mapa como estaba.
+   */
+  async #cargarMapaDeImagen(idMapa: number, rutaOrigen: string, conNombre: boolean) {
+    if (esJugador || !/\.webp$/i.test(rutaOrigen)) return;
+    try {
+      const mapa = await invoke<Mapa | null>("cargar_mapa_de_imagen", { idMapa, origen: rutaOrigen, conNombre });
+      if (!mapa) return;
+    } catch (err) {
+      this.avisar(`La mazmorra de la imagen no se ha cargado: ${err}`);
+      return;
+    }
+    // La rejilla del mapa la acaba de poner Rust: lo que quedara pendiente de guardar de la de antes la pisaría
+    if (idMapa === this.mapaActual?.id) this.#descartarRejillaPendiente();
+  }
+
+  /** Exporta el mapa a `destino` (un `.webp` con su mazmorra, rejilla y nombre dentro, para compartirlo). Solo el host. */
+  async exportarMapa(mapa: Mapa, destino: string) {
+    if (mapa.id === this.mapaActual?.id) await this.guardarRejilla(); // que salga con la rejilla que se ve
+    await invoke("exportar_mapa", { idMapa: mapa.id, destino });
   }
 
   /** La casilla del mapa: lo ven (o dejan de ver) los jugadores de la sala, al momento. */
@@ -1730,6 +1772,11 @@ class Partida {
       await this.#editarMapa(mapa.id, { url_imagen_fondo: referencia });
       conversionImagen.esperarMiniatura(mapa.id);
     });
+    // Un .webp exportado por OpenRoll trae su mazmorra y su rejilla (el nombre del mapa se queda)
+    if (/\.webp$/i.test(rutaOrigen)) {
+      await this.#cargarMapaDeImagen(mapa.id, rutaOrigen, false);
+      await this.recargarMapas();
+    }
   }
 
   async reordenarMapas(ids: number[]) {

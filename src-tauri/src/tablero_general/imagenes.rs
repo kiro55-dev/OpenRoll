@@ -199,7 +199,7 @@ fn reducir_a(imagen: image::DynamicImage, maximo: u32) -> image::DynamicImage {
 }
 
 /// Una imagen ya decodificada, codificada como WebP con pérdida a `CALIDAD_WEBP_MAPA`. `None` si no cabe en WebP.
-fn imagen_a_webp(imagen: &image::DynamicImage) -> Option<Vec<u8>> {
+pub(crate) fn imagen_a_webp(imagen: &image::DynamicImage) -> Option<Vec<u8>> {
     let rgba = imagen.to_rgba8();
     let (ancho, alto) = rgba.dimensions();
     if ancho == 0 || alto == 0 || ancho > MAX_LADO_WEBP || alto > MAX_LADO_WEBP {
@@ -296,6 +296,9 @@ pub fn importar(dir_datos: &Path, origen: &Path, uso: Uso) -> Result<String, Str
     }
 
     let bytes = fs::read(origen).map_err(|e| format!("No se puede leer la imagen: {e}"))?;
+    // Un WebP que se guarda tal cual pierde su bloque XMP: un mapa exportado lo lleva con TODA la mazmorra, y el fondo guardado viaja
+    // entero a los jugadores (ver `mapa_exportado.rs`; el mapa se lee del archivo de origen, no de este)
+    let bytes = if ext == "webp" { crate::tablero_general::mapa_exportado::quitar_xmp(&bytes) } else { bytes };
     guardar_imagen(dir_datos, &bytes, &ext)
 }
 

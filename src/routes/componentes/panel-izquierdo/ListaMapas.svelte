@@ -3,7 +3,8 @@
   import { ayuda } from "$lib/ajustesVista.svelte";
   import { onMount } from "svelte";
   import { flip } from "svelte/animate";
-  import { open } from "@tauri-apps/plugin-dialog";
+  import { open, save } from "@tauri-apps/plugin-dialog";
+  import { notificaciones } from "$lib/notificaciones.svelte";
   import { partida, type Mapa } from "$lib/partida.svelte";
   import { arrastre } from "$lib/arrastreFicha.svelte";
   import { miniaturas } from "$lib/miniaturas.svelte";
@@ -27,7 +28,7 @@
   let textoEdicion = $state("");
   let menu = $state<{ x: number; y: number; mapa: Mapa } | null>(null);
   // Mapa con imagen al que se intenta poner otra: se pide confirmación antes de importarla.
-  let reemplazo = $state<{ mapa: Mapa; rutaOrigen: string } | null>(null);
+  let reemplazo = $state<{ mapa: Mapa; rutaOrigen: string; pierdeMazmorra: boolean } | null>(null);
 
   const lista = new ListaOrdenable<Mapa>({
     selector: ".tarjeta-mapa",
@@ -46,12 +47,30 @@
   });
 
   // ---- Imágenes ----
+  // Se pide confirmación si el mapa ya tenía imagen, o si tiene mazmorra y la imagen (un .webp exportado por OpenRoll) trae otra, que
+  // sustituirá a la suya
   async function asignarImagen(mapa: Mapa, rutaOrigen: string) {
-    if (mapa.url_imagen_fondo?.trim()) {
-      reemplazo = { mapa, rutaOrigen };
+    const trae = mapa.mazmorra ? await partida.leerMapaDeImagen(rutaOrigen) : null;
+    const pierdeMazmorra = !!trae?.tiene_mazmorra;
+    if (mapa.url_imagen_fondo?.trim() || pierdeMazmorra) {
+      reemplazo = { mapa, rutaOrigen, pierdeMazmorra };
       return;
     }
     await partida.cambiarImagenMapa(mapa, rutaOrigen);
+  }
+
+  // ---- Exportar (con la mazmorra dentro del .webp, para compartirlo) ----
+  async function exportar(mapa: Mapa) {
+    menu = null;
+    const nombre = (mapa.nombre.trim() || "mapa").replace(/[\\/:*?"<>|]/g, "_");
+    const destino = await save({ defaultPath: `${nombre}.webp`, filters: [{ name: "Mapa de OpenRoll (WebP)", extensions: ["webp"] }] });
+    if (!destino) return;
+    try {
+      await partida.exportarMapa(mapa, destino);
+      notificaciones.mostrar(`Mapa «${mapa.nombre}» exportado`);
+    } catch (err) {
+      partida.avisar(`No se pudo exportar el mapa: ${err}`);
+    }
   }
 
   async function confirmarReemplazo() {
@@ -237,13 +256,14 @@
     opciones={[
       { texto: "Cambiar imagen", accion: () => abrirSelector(mapa) },
       { texto: "Cambiar nombre", accion: () => iniciarEdicion(mapa) },
+      { texto: "Exportar mapa…", accion: () => exportar(mapa) },
       { texto: "Borrar mapa", peligro: true, accion: () => partida.borrarMapa(mapa) }
     ]}
   />
 {/if}
 
 {#if reemplazo}
-  <VentanaReemplazoImagen mapa={reemplazo.mapa} onConfirmar={confirmarReemplazo} onCancelar={() => (reemplazo = null)} />
+  <VentanaReemplazoImagen mapa={reemplazo.mapa} pierdeMazmorra={reemplazo.pierdeMazmorra} onConfirmar={confirmarReemplazo} onCancelar={() => (reemplazo = null)} />
 {/if}
 
 <style>
