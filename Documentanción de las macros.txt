@@ -58,3 +58,7 @@ SPREAD CHANGE ENTITIES@vida -danio TO ENTITIES IN AREA:circulo(3) AND ENTITIES@t
 Macro: Envenenado
 ONTURN
 DO CHANGE @vida -1d4 IFNOT EXECUTE 1d20 + .con <= 10 ELSE QUIT
+
+Macro: Esparcir veneno
+ONCLICK
+SPREAD MACROS.Envenenado TO ENTITIES IN AREA:Rombo(2,3,5,1) AND EXECUTE 1d20 > ENTITIES@Clasedearmadura
