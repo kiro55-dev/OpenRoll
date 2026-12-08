@@ -323,7 +323,7 @@
     background: #27272a; color: #d4d4d8; border: 1px solid #3f3f46; border-radius: 4px; padding: 0 6px; cursor: pointer; font-size: 13px;
   }
   .cabecera { display: flex; justify-content: space-between; align-items: center; margin-bottom: 3px; }
-  .titulo-mini { font-size: 10px; font-weight: bold; color: #71717a; display: block; }
+  .titulo-mini { font-size: 10px; font-weight: bold; color: #71717a; display: block;}
   .contenido {
     flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 7px;
     background: #18181b; border: 1px solid #27272a; border-radius: 6px; padding: 8px;

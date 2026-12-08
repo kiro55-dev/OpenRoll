@@ -131,7 +131,7 @@
         {/each}
       </div>
 
-      <fieldset class="capas" title={ayuda("Qué se dibuja mientras editas. Fuera del modo creador se ve todo como siempre")}>
+      <fieldset class="capas" title={ayuda("Capas que se dibujan mientras editas")}>
         <legend class="capas-titulo">Capas visibles</legend>
         {#each CAPAS_VISIBLES as c (c.id)}
           <label><input type="checkbox" bind:checked={modoCreador.ver[c.id]} /> {c.nombre}</label>

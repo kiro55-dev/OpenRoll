@@ -104,7 +104,7 @@ export const HERRAMIENTAS: { id: Herramienta; icono: string; nombre: string; ayu
   { id: "oscuridad", icono: "◐", nombre: "Oscuridad", ayuda: "\nClic izq: Crea zonas oscuras, solo visible con luz o visión nocturna\nClic der: Quita una zona oscura\nCtrl + clic izq-der: Se aplica en un área rectangular la acción\nShift + clic izq-der: Se aplica en una línea la acción" },
   { id: "luz", icono: "☀", nombre: "Luz", ayuda: "\nClic izq: Pone una fuente de luz (en zonas clara no hace nada)\nClic der: Quita una fuente de luz" },
   { id: "inicial", icono: "⇥", nombre: "Zona inicial", ayuda: "\nClic Izq: Crea casillas que los jugadores ven desde el principio\nClick der: las quita\nCtrl + clic izq-der: Se aplica en un área rectangular la acción\nShift + clic izq-der: Se aplica en una línea la acción" },
-  { id: "decorado", icono: "❦", nombre: "Decorado", ayuda: "\nArrastra una imagen del banco (a la derecha) al mapa, o elígela y haz clic en el mapa\nClic izq: elegir un decorado (Ctrl suma) y arrastrarlo para moverlo\nEsquinas y lados: tamaño (Mayús: mantener la proporción)\nAsa de arriba: girar (Mayús: de 15 en 15°)\nSuprimir: borrar lo elegido · Esc: soltar\nCtrl + C / Ctrl + V: copiar y pegar lo elegido (se pega bajo el puntero)" }
+  { id: "decorado", icono: "❦", nombre: "Decorado", ayuda: "\nClic izq en banco de decoraciones: elegir el decorado a poner\nClic izq en el tablero: poner decorado seleccionado (también se puede arrastrar desde el banco)\nClic izq en los bordes de una decoración: redimensionarla\nSuprimir: borrar lo elegido\nEsc: deseleccionar\nCtrl + C / Ctrl + V: copiar y pegar lo elegido (se pega bajo el puntero)" }
 ];
 
 /** Herramientas que trabajan con casillas (pintar arrastrando). */

@@ -231,7 +231,7 @@
   }
   .titulo-mini {
     font-size: 10px; font-weight: bold; color: #71717a; margin-bottom: 3px; display: block;
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;padding-top: 2px; padding-bottom: 6px;
   }
   .caja-parametros { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; overflow-y: auto; min-height: 0; }
   .param { background: #27272a; padding: 5px; border-radius: 4px; min-width: 0; }

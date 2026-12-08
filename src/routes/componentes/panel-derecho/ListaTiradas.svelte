@@ -14,7 +14,7 @@
       class:error={t.total === null}
       class:arrastrable={t.total !== null && !t.informativa}
       role="listitem"
-      title={ayuda(t.total === null || t.informativa ? undefined : "Arrastrar sobre un valor de una ficha:\nBotón izquierdo: quita\nBotón derecho: suma\nCtrl + rueda: Cambiar tamaño fuente")}
+      title={ayuda(t.total === null || t.informativa ? undefined : "Ctrl + rueda: Cambiar tamaño fuente\nArrastrar tirada a un parámetro visual variable de una instancia con:\n-Clic izq: resta\n-Botón der: suma")}
       onpointerdown={(e) => t.total !== null && !t.informativa && arrastreTirada.preparar(e, t.total)}
     >
       {#if t.total !== null && !t.informativa}

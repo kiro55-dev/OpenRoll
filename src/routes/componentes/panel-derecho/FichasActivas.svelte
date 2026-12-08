@@ -202,7 +202,7 @@
         e.preventDefault();
         if (partida.controla(ficha)) menu = { x: e.clientX, y: e.clientY, instancia: ficha };
       }}
-      title={ayuda("Clic: foco\nCtrl+clic: foco en varias\nSuprimir: Instancias con foco se eliminan\nDoble clic: ver la foto\nArrastrar: reordenar o llevar al tablero\nClic derecho: eliminar")}
+      title={ayuda("Clic izq: seleccionar instancia/s (si mantienes pulsado ctrl puedes seleccionar varias)\nSuprimir: Instancias con foco se desinstancian\nDoble clic izq: ver la foto\nClic izq (arrastrar): reordenar o llevar al tablero\nClic derecho: desinstanciar (pide confirmación)")}
     >
       <div class="foto {forma}">
         {#if forma === "hexagono"}

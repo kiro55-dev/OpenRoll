@@ -248,7 +248,9 @@
         use:vigilarVisibilidad={item.id}
         onpointerdown={(e) => alPulsarFila(e, item)}
         onclick={(e) => alHacerClicFila(e, item)}
-        title={ayuda("Clic: editar ficha\nCtrl+clic: seleccionar varias\nSupr: borrar las seleccionadas\nArrastrar con clic izquierdo: instanciar la ficha\nArrastrar con clic derecho: La instancia nace oculta")}
+        title={ayuda(!esJugador ? "Clic: editar ficha\nCtrl+clic: seleccionar varias\nSupr: borrar las seleccionadas\nClic izq (arrastrar al tablero o al banco de instancias): instanciar la ficha\nClic der (arrastrar): igual que con clic izq pero la instancia nace oculta":
+                                  "Clic: editar ficha\nCtrl+clic: seleccionar varias\nSupr: borrar las seleccionadas\nClic izq (arrastrar al tablero o al banco de instancias): instanciar la ficha"
+        )}
       >
         {#if item.tipo === "NPC"}
           <div class="contenedor-rombo">

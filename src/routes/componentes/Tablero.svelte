@@ -1211,7 +1211,8 @@
   data-conserva-foco
   role="application"
   aria-label="Tablero de juego"
-  title={ayuda(modoCreador.activo && !esJugador ? "Modo edición\nClic central (arrastrar): mover el mapa\nRueda: ampliar o reducir\nClic izquierdo: acción principal según herramienta seleccionada\nClic derecho: acción secundaría según herramienta seleccionada" : "Rueda: zoom\nArrastrar: mover la vista o una ficha (las que tienen foco, juntas)\nArrastrar click derecho: Dibujar una flecha\nEnter cuando el origen de una flecha está sobre una instancia: mover la instancia\nEnter (en una batalla): pasar el turno\nCtrl+clic: añadir o quitar del foco\nCtrl+arrastrar en el fondo: seleccionar con un recuadro\nDoble clic: centrar\nClic central: aviso\nArrastrar con botón derecho: medir\nClic derecho: rotar\nCtrl+clic derecho: rotar y espejar")}
+  title={ayuda(modoCreador.activo && !esJugador ? "Modo edición\nClic central (arrastrar): mover el mapa\nRueda del ratón: cambiar zoom\nClic izquierdo: acción principal según herramienta seleccionada\nClic derecho: acción secundaría según herramienta seleccionada" : 
+                                                  "Rueda del ratón: cambiar zoom\nClic izq sobre instancia: seleccionar instancia/s (si se mantiene pulsado ctrl puedes seleccionar varias)\nClic izq sobre instancia/s (arrastrar): mover instancias\nClic izq sobre tablero (arrastrar): mover tablero\nClick derecho (arrastrar): Dibujar una flecha\nClic central: hacer ping\nEnter cuando el origen de una flecha está sobre una instancia: mover la instancia\nEnter (en una batalla): pasar el turno\nCtrl+clic izq (arrastrar) en el fondo: área de selección\nDoble clic: centrar\nClic der (sobre una instancia): rotar\nCtrl+clic derecho (sobre una ficha): rotar espejo")}
   onwheel={alRueda}
   onpointerdown={alPresionar}
   onpointermove={alMover}

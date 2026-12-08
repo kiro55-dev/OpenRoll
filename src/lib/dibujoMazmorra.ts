@@ -52,7 +52,9 @@ const cssMuro = (c: readonly number[]) => css(c, 1);
 function negroFuera(ctx: CanvasRenderingContext2D, cam: Camara, r: RejillaTablero, m: Mazmorra, estilo: string) {
   const { px, py } = lineas(cam, r);
   ctx.beginPath();
-  ctx.rect(px(0), py(0), px(r.columnas) - px(0), py(r.filas) - py(0));
+  // El margene es para que la imagen de fondo no sobresalga por los bordes
+  const margen = 2;
+  ctx.rect(px(0) - margen, py(0) - margen, px(r.columnas) - px(0) + margen * 2, py(r.filas) - py(0) + margen * 2);
   for (const [y, x0, x1] of m.suelo ?? []) {
     if (y >= r.filas || x0 >= r.columnas) continue;
     const fin = Math.min(x1, r.columnas - 1);
