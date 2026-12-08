@@ -214,7 +214,7 @@
       </div>
     {/if}
   {:else}
-    <div class="sin-seleccion">Pulsa una ficha activa para ver sus parámetros</div>
+    <div class="sin-seleccion">Pulsa una instancia para ver sus parámetros</div>
   {/if}
 </div>
 

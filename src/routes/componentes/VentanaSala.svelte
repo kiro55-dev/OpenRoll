@@ -159,7 +159,7 @@
             <span class="nota">{titulo}</span>
             <label class="opcion">
               <input type="radio" name="respaldo" value="Cloudflare" bind:group={respaldo} />
-              <span>Cloudflare <span class="nota">(automático, sin configurar nada)</span></span>
+              <span>Cloudflare <span class="nota">(Recomendado, no requiere configuración)</span></span>
             </label>
             <label class="opcion">
               <input type="radio" name="respaldo" value="Propio" bind:group={respaldo} />
@@ -179,11 +179,10 @@
         {/snippet}
         <label class="opcion">
           <input type="radio" name="forma" value="p2p" bind:group={forma} />
-          <span>Peer to peer <span class="nota">(directo con cada jugador, con un respaldo por si su red no lo permite)</span></span>
+          <span>Peer to peer <span class="nota">(conexión directa a cada jugador vía ip con resplado)</span></span>
         </label>
         {#if forma === "p2p"}
           {@render eleccion("Respaldo:")}
-          <span class="nota">Con la conexión directa, tú y cada jugador veis la IP pública del otro. Si no quieres que vean la tuya, usa «Túnel».</span>
         {/if}
         <label class="opcion">
           <input type="radio" name="forma" value="tunel" bind:group={forma} />
@@ -279,7 +278,7 @@
     <!-- Contraseña -->
     <div class="seccion">
       <span class="etiqueta">
-        Contraseña {sala.estado.pide_contrasena ? "(puesta)" : "(ninguna: entra cualquiera con el enlace)"}
+        Contraseña {sala.estado.pide_contrasena ? "(puesta)" : "(ninguna: entra cualquiera con el enlace. Realmente no hace falta contraseña si solo la gente que va entrar a la sesión tiene el enlace, es demasiado largo para adivinarlo por fuerza bruta)"}
       </span>
       <div class="fila">
         <input
@@ -309,7 +308,7 @@
       {:else}
         <span class="nota">Ninguno.</span>
       {/if}
-      <span class="nota">Marca la casilla de arriba a la derecha de cada mapa para compartirlo (y desmárcala para dejar de hacerlo). Puedes abrir y preparar otros mapas: solo ven los marcados.</span>
+      <span class="nota">Pulsa el ojo cerrado de arriba a la derecha de cada mapa para compartirlo. Puedes abrir y preparar otros mapas: los jugadores solo ven los compartidos.</span>
     </div>
 
     <!-- Qué pueden hacer los jugadores en el tablero. Se excluyen: el segundo incluye lo del primero -->
@@ -331,7 +330,7 @@
         />
         <span title={ayuda("Los jugadores no pueden mover, girar, espejar, quitar ni poner fichas en el tablero, ni señalar. Siguen pudiendo editar sus fichas y tirar dados")}>Deshabilitar cualquier acción visual</span>
       </label>
-      <span class="nota">Se excluyen: la segunda incluye lo de la primera (ping y flecha). Se guarda con la partida.</span>
+      <span class="nota">Se excluyen: la segunda incluye lo de la primera (ping y flecha).</span>
     </div>
 
     <!-- Jugadores -->

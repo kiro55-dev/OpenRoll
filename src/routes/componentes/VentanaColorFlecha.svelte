@@ -72,8 +72,6 @@
       <input type="checkbox" checked={ajustesVista.ruedaSinFoco} onchange={() => ajustesVista.alternarRuedaSinFoco()} />
       <span>Cambiar valores de una ficha con la rueda sin tener que pulsar</span>
     </label>
-
-    <p class="ayuda">Se guarda en este equipo.</p>
   </div>
 </div>
 
