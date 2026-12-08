@@ -63,3 +63,18 @@ Herramientas:
 -Decoración: añades imágenes o animaciones en cualquier lugar sobre el mapa sobre el fondo, independientemente de las cuadrículas
 
 El host puede determinar si lo que hay fuera de la mazmorra es todo negro, es decir, que si lo único que importa del mapa actual es la dungeon, hace que el resto de jugadores solo se puedan mover por la dungeon. Los jugadores solo pueden moverse por las zonas ya descubiertas, las que no lo han sido ni si quiera lo ven representado los jugadores.
+
+
+
+## Code signing policy
+
+> **Status:** Current releases are **unsigned** while our application to SignPath Foundation is pending review. Once approved, Windows binaries will be signed according to the policy below:
+
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+### Team roles
+* **Committers & Reviewers:** [kiro55-dev](https://github.com/kiro55-dev)
+* **Approvers:** [kiro55-dev](https://github.com/kiro55-dev)
+
+### Privacy policy
+This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it (e.g., when explicitly starting or joining an online session via peer-to-peer or tunnel).
