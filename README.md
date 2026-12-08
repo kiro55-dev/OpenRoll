@@ -1,4 +1,5 @@
 Contacto: kiro55dev@gmail.com o mi cuenta de x https://x.com/kiro55dev.
+Tutorial básico en formato vídeo: https://youtu.be/pKVVQgoe7YA
 
 Este es un proyecto para facilitar hacer rol (100% independiente de que sea DND u otro) online, quiero que sea fácil de usar, código abierto, funcione a través de la red sin servidores en la medida de posible.
 
