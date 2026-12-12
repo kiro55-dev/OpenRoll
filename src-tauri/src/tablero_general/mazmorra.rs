@@ -1020,9 +1020,11 @@ pub fn validar_importada(r: Rejilla, m: &Mazmorra) -> Result<Mazmorra, String> {
         if c.len() > MAX_CASILLAS_MAPA as usize || contar(c) > MAX_CASILLAS_MAPA as usize {
             return Err("La mazmorra tiene demasiadas casillas".into());
         }
+        /* 
         if c.iter().any(|t| t.x0 > t.x1 || t.x1 >= r.columnas || t.y >= r.filas) {
             return Err("La mazmorra tiene casillas fuera del mapa".into());
         }
+        */
         let mut d = densa(c);
         if valor_fijo {
             d.values_mut().for_each(|v| *v = 1);
