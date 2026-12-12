@@ -1,6 +1,11 @@
+Contacto: kiro55dev@gmail.com o mi cuenta de x https://x.com/kiro55dev.
+Tutorial básico en formato vídeo: https://youtu.be/pKVVQgoe7YA
+
 Este es un proyecto para facilitar hacer rol (100% independiente de que sea DND u otro) online, quiero que sea fácil de usar, código abierto, funcione a través de la red sin servidores en la medida de posible.
 
 La idea es una aplicación donde todo lo que hay en la pantalla es mera información visual de apoyo, con el objetivo de que no exista una mecánica de un rol en concreto sin implementar y que por culpa de eso no puedas actuar en consecuencia. Tus datos se guardan completamente local y evidentemente no tienes limitaciones de uso más allá del almacenamiento del ordenador.
+
+Antes de continuar leyendo, considero que es importante mencionar que actualmente si usas windows te saldrá un aviso de aplicación de fuente desconocida o smart protect, y tengas que darle a instalar de todas manera o similar. Esto es solo un aviso porque el programa todavía no es conocido y falta reputación, no es algo malo, pero si desconfías siempres puedes pasarlo por virustotal (hazlo siempre para cualquier programa) para ver si es malicioso.
 
 Existe un banco de zonas y mapas, de manera análoga es como si cada zona fuese una cajón donde dentro tienes guardado varios mapas y sacas el que quiera, pudiendo alternar, borrar, renombrar y reordenar cuando quieras. Arrastrando una imagen desde fuera del programa se crea el mapa de la zona activa, o si arrastras una imagen a un mapa ya creado se sustituye la imagen asiganda.
 
@@ -19,10 +24,6 @@ Las fichas son de tres tipos: jugador, npc y enemigo. Todas las fichas activas s
 El tablero, como he explicado anteriormente, tiene una rejilla, donde la idea que cada cuadrado representa un metro (medida internacional por favor, nada de gringolandia). En esta rejilla puedes arrastrar una ficha pre creada para instanciarla, permitiéndote arrastrarla por el mapa a donde quieras, pero encajándole en los cuadrados. Por defecto el "cuerpo" de una ficha en el tablero ocupa exactamente un cuadrado, sin embargo esto se puede cambiar a unidades no simétricas, como un 2x3, por si quieres representar un bicho más grande. La velocidad y el rango del arma descrito anteriormente se representan en una instancia cuando este coge el foco, en el momento que lo coges para arrastrarlo no se deja de dibujar de donde estaba con el objetivo de ver de manera cómoda hasta donde lo puedes arrastrar (no limito a que no puedas moverlo fuera por lo descrito anteriormente, imagínate que se teletransporta o algo, es fuera del rango del movimiento normal pero técnicamente puede hacerlo)
 
 Tienes parámetros configurables que se aplican a todas las fichas para mayor versatilidad. Ejemplo, quiero añadir "aguante", lo añades, lo configuras (con un formulario) para que se comporte como quieras y listo
-
-En la primera etapa del proyecto  la idea es que el rolmaster lo haga todo, tipo mueva fichas de los jugadores, tire los dados, etc. No es lo ideal y encima tendría que transmitir la pantalla por un tercero como discord para que pueda funcionar, complicando que al jugador no le llegue información específica. Esta es la versión 0.5, los siguientes son con implementación de red.
-
-La segunda etapa arregla lo anterior, ya que la idea es la implementación de funciones de red, donde reciba y envíe paquetes (utilizo el la función de hostear páginas de github a través de este mismo repo para reenviar) y se sincronice toda la información en la pantalla. Esto permite que solo envíes lo que te interese garantizando la privatización de información.
 
 El rollmaster puede privatizar la información que quiera, incluso los rangos para que no se vean al resto. Existen pings, indicar con una flecha el camino que quieres seguir. Cuando creas una sala pasas un enlace y el resto solo tiene que abrir el enlace desde un navegador (mejor en pc) y ya ve la aplicación completa. La primera vez que entras tienes que poner tu nombre (este nombre es de la conexión no del rol, ya que dentro puede tener varias fichas el jugador). El host asigna las fichas que puede manejar el jugador arrastrando (incluso fuera de la categoría de jugador) y listo, el jugador tiene control sobre la ficha y no sobre el resto.
 
@@ -44,7 +45,7 @@ Es igual que la primera, con cloudflare o el tuyo propio, pero sin ser peer to p
 La clásica, mediante hamachi, tailscale o mi recomendación personal, radmin vpn, conectarses todo a una red local y poner ip del host más el puerto, como en minecraft. Si pide permisos de cortafuegos de la aplicación dadle a permitir o no funcionará.
 El programa te devolverá probablemente varios enlaces, en de tu red local de verdad (casa), el de radmin, u otros programas de red en caso de tenerlo, usar el que interese. Puedes considerarlo como un escaneo automático.
 
-Existen las llamadas variables, definible de manera muy rápida por el rollmaster completamente personalizable. Estas están orientadas para facilitar hacer tiradas con bonificadores sin tener que irte a otro lado externo y consultar el valor que corresponda, una vez más para centralizar la información. El rollmaster define el nombre, una abreviatura, el valor neutro y la escala. Ejemplo: Fuerza, f, 10, 2, siendo el 10 el valor con el que de resultado tienes un 0, y el 2 es cada 2 aumenta uno, esto quiero que sea definible de esta manera por si tienes variables que el valor neutro es el 0 (el 10 y el 2 que es lo más normal está por defecto, por tanto lo único que tendrías que tocar es poner el nombre y una letra). Desde la ficha simplemente poner por ejemplo un 14 y da de resultado 2, que es lo que usará la tirada si escribes en el chat 2d6 + f.
+Existen las llamadas variables, definible de manera muy rápida por el rollmaster completamente personalizable. Estas están orientadas para facilitar hacer tiradas con bonificadores sin tener que irte a otro lado externo y consultar el valor que corresponda, una vez más para centralizar la información. El rollmaster define el nombre, una abreviatura, el valor neutro y la escala. Ejemplo: Fuerza, f, 10, 2, siendo el 10 el valor con el que de resultado tienes un 0, y el 2 es cada 2 aumenta uno, esto quiero que sea definible de esta manera por si tienes variables que el valor neutro es el 0 (el 10 y el 2 que es lo más normal está por defecto, por tanto lo único que tendrías que tocar es poner el nombre y una letra). Desde la ficha simplemente poner por ejemplo un 14 y da de resultado 2, que es lo que usará la tirada si escribes en el chat 2d6 + f. Existen de serie conjunto de variables para D&D 5e, Pathfinder y La llamada de Cthulhu 7ª para si vienes de uno de esto la configuración sea entre nula y mínima.
 
 Las macros, que se pueden asociar a fichas, tienen la capacidad de automatizar cosas como envenedado, donde cada turno hace una comprobación, te quita la vidad o se quita el efecto si procede. Tiene la capacidad de esparcir macros a otras entidades, como darle la macro de envenenado a otra entidad, y la capacidad de aplicar efectos en un área en concreto definido dentro de la macro, para más información métase en Documentación de las macros.
 
@@ -63,3 +64,18 @@ Herramientas:
 -Decoración: añades imágenes o animaciones en cualquier lugar sobre el mapa sobre el fondo, independientemente de las cuadrículas
 
 El host puede determinar si lo que hay fuera de la mazmorra es todo negro, es decir, que si lo único que importa del mapa actual es la dungeon, hace que el resto de jugadores solo se puedan mover por la dungeon. Los jugadores solo pueden moverse por las zonas ya descubiertas, las que no lo han sido ni si quiera lo ven representado los jugadores.
+
+
+
+## Code signing policy
+
+> **Status:** Current releases are **unsigned** while our application to SignPath Foundation is pending review. Once approved, Windows binaries will be signed according to the policy below:
+
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+### Team roles
+* **Committers & Reviewers:** [kiro55-dev](https://github.com/kiro55-dev)
+* **Approvers:** [kiro55-dev](https://github.com/kiro55-dev)
+
+### Privacy policy
+This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it (e.g., when explicitly starting or joining an online session via peer-to-peer or tunnel).
